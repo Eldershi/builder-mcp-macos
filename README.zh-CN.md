@@ -1,0 +1,87 @@
+[English](README.md) · **简体中文**
+
+# 方块工坊 · Builder MCP for macOS
+
+在 Mac 上搭建 Minecraft 建筑，走进内部查看细节，也可以让 MCP 客户端直接编辑同一个场景。比如让它沿着地基砌一面墙，画布会立即显示结果，按 **⌘Z** 就能撤销。
+
+本项目是 [IAFEnvoy 的 Builder MCP v0.3.2](https://github.com/IAFEnvoy/BuilderMCP/releases/tag/v0.3.2) 的独立 macOS 改编版。工作区使用 SwiftUI 和 AppKit，三维画布使用 SceneKit，并提供可选的 Metal 光影预览。编辑器保留了上游的 Rust/Tauri 服务与 JavaScript 场景逻辑。当前 macOS 界面为简体中文。
+
+[构建应用](#在-mac-上构建) · [开始搭建](#编辑建筑) · [连接客户端](#连接-mcp-客户端) · [版权声明](NOTICE.md)
+
+## 在 Mac 上构建
+
+准备好 **Node.js 24** 和 npm、**Rust 稳定版** 和 Cargo，以及带有 macOS 26 或更新版本 SDK 的 **Xcode**。项目的最低部署目标为 macOS 14，macOS 26 及以上版本会启用液态玻璃控件。
+
+```sh
+git clone https://github.com/Eldershi/builder-mcp-macos.git
+cd builder-mcp-macos
+npm ci
+npm test
+npm run tauri build -- --bundles app -- --locked
+```
+
+构建完成后打开 `src-tauri/target/release/bundle/macos/Builder MCP.app`。开发时运行 `npm run tauri dev`。本版与原版使用相同的应用标识和默认 MCP 端口，启动前请先退出其他副本。
+
+## 编辑建筑
+
+1. 按 **⇧⌘P** 打开「资源包」。导入你拥有的 Minecraft 客户端 JAR，加载原版方块模型。还可添加模组 JAR、资源包 ZIP 或解包目录。列表中越靠上的资源优先级越高。
+2. 按 **⌘O** 打开已有建筑，或者从方块库选择材料，直接在工作平面上放置。按 **/** 搜索方块。收藏在各项目间共享，底部物品栏的 **＋** 用于添加当前文档的常用材料。
+3. 在检查器里设置背景、重复铺设的地板、时间和天气。地板与天空只参与画布预览，不会写入导出的建筑。
+4. 按 **⇧⌘E** 导出副本。导出 Java 版结构时可指定目标版本。需要展示图时可选透明 PNG。
+
+| 结构格式 | 支持范围 |
+| --- | --- |
+| Java 版结构 / 机械动力蓝图 `.nbt` | 读取和写入 |
+| Litematica 投影 `.litematic` | 读取和写入。多个区域导入后会合并到同一场景。 |
+| WorldEdit / Sponge 蓝图 `.schem` | 读取 v2 和 v3，写入 v3 |
+| 基岩版结构 `.mcstructure` | 读取和写入 |
+
+处理复杂模组建筑时请保留原件。编辑器可以保存旗帜、拼图方块、箱子战利品表等部分方块实体字段，其他机器数据、实体及生物群系可能在重新保存时丢失。
+
+### 视角与工具
+
+| 操作 | 按键或手势 |
+| --- | --- |
+| 旋转 / 平移 | 拖动 / 按住 Shift 拖动 |
+| 围绕指针缩放 / 聚焦建筑 | 滚轮或双指捏合 / F |
+| 进入自由视角 | 画布获得焦点时按 Tab，或选「视角 → 自由视角」 |
+| 转头 / 移动 / 上升 / 下降 | 移动鼠标 / WASD / 空格 / Shift |
+| 在当前视角继续编辑 | Esc 或 Tab |
+| 选择 / 框选 / 批量放置 | V / B / G |
+| 放置 / 替换 / 擦除 / 吸取 | P / R / E / I |
+| 切换物品栏材料 | 1–9 |
+
+自由视角会暂停方块编辑，镜头可以穿过墙体。进入建筑内部后，退出自由视角即可接着编辑，原选区会保留。
+
+## 连接 MCP 客户端
+
+按 **⇧⌘M** 打开「MCP 设置」，核对服务地址及访问权限。默认地址为 `http://127.0.0.1:38741/mcp`，初始权限为「读取和编辑建筑」。只想检查场景时可选「读取建筑」，不用时可关闭访问。允许客户端导入资源包需要每次单独勾选。
+
+以 Codex 为例，保持 Builder MCP 打开，在终端运行以下命令注册默认地址。
+
+```sh
+codex mcp add buildermcp --url http://127.0.0.1:38741/mcp
+```
+
+首次连接时，可以先让客户端检查场景，确认它看到的建筑和你一致。
+
+> 请先调用 `get_scene` 和 `capture_screenshot`，描述入口的位置，再用 `search_palette` 找两种适合屋顶的材料。先不要修改建筑。
+
+各工具的参数见[工具定义](src/mcp-tools.json)。方块坐标使用 `[x, y, z]`，+X 朝东，+Y 朝上，+Z 朝南。
+
+## 可选的 Metal 预览
+
+默认构建使用 SceneKit 基础光照，无需安装光影包。要在本机生成 BSL 预览，请准备 Python 3、Clang、glslang、SPIRV-Cross，以及你有权使用的 [BSL Shaders](https://capttatsu.com/bslshaders/) 10.1.8。
+
+```sh
+python3 tools/metal/build.py /path/to/BSL_v10.1.8.zip
+npm run build:mac-metal
+```
+
+[转换工具](tools/metal)会在本机的 `tools/metal/generated/` 生成文件。预览只实现部分渲染步骤，与游戏内画面可能有差异。仓库不包含光影压缩包、转换后的着色器、提取的贴图或游戏资源。分享自定义构建前请核对相关光影包的授权条款。
+
+## 版权与许可
+
+Builder MCP 原作 © IAFEnvoy 及贡献者。macOS 修改部分 © 2026 Eldershi 及贡献者，修改日期为 2026-12-26。本项目按 [GNU Affero 通用公共许可证第 3 版](LICENSE) 发布，不提供担保。原作归属、修改范围、源码获取方式和 Create 的 MIT 许可见[中英双语版权声明](NOTICE.md)。
+
+本项目由社区独立维护，与 Mojang、微软及苹果无隶属关系。

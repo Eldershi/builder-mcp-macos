@@ -1,0 +1,27 @@
+{
+  "bundle": {
+    "macOS": {
+      "minimumSystemVersion": "14.0",
+      "bundleVersion": "30250"
+    },
+    "copyright": "Builder MCP © IAFEnvoy and contributors · macOS modifications © 2026 Eldershi and contributors · GNU AGPL v3",
+    "resources": {
+      "../LICENSE": "LICENSE",
+      "../NOTICE.md": "NOTICE.md"
+    }
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Builder MCP",
+        "url": "native.html",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 960,
+        "minHeight": 600,
+        "center": true,
+        "visible": false
+      }
+    ]
+  }
+}

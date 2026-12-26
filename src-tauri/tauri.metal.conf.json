@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "copyright": "Builder MCP © IAFEnvoy and contributors · macOS modifications © 2026 Eldershi and contributors · GNU AGPL v3",
+    "resources": {
+      "../LICENSE": "LICENSE",
+      "../tools/metal/generated": "Metal-BSL",
+      "../NOTICE.md": "NOTICE.md"
+    }
+  }
+}

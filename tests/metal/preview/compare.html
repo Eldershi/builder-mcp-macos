@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-Hans"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>门架 · 光影对照</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:light dark;--bg:light-dark(#f5f5f7,#131415);--panel:light-dark(white,#212224);--muted:light-dark(#606369,#aaadb3);--active:light-dark(#17181a,#f4f4f5);--text:light-dark(#232427,#f5f5f7)}
+body{margin:auto;background:var(--bg);color:var(--text);max-width:1540px;padding:38px clamp(16px,4vw,60px);font:15px/1.5 system-ui}h1{font-size:clamp(25px,3vw,39px);letter-spacing:-.03em;margin:2px 0 8px}small,p,footer{color:var(--muted)}p{margin:0 0 16px}small{font-size:12px;font-weight:600;letter-spacing:.08em}
+nav{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;gap:6px;padding:12px 0;background:var(--bg)}
+button,select{font:inherit;cursor:pointer;color:inherit;padding:7px 15px;border:none;border-radius:24px;background:var(--panel)}
+button[aria-pressed=true]{background:var(--active);color:var(--bg)}main{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));margin:12px 0 30px}
+article{background:var(--panel);border-radius:18px;overflow:hidden}img{display:block;width:100%;aspect-ratio:16/11;object-fit:cover}
+h2{font-size:16px;margin:0}article div{padding:14px 18px 16px}article p{font-size:13px;margin:4px 0 0}
+compare-view{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:10px 0 36px}select{max-width:100%;width:100%;margin-bottom:10px;font-size:15px}
+compare-view article{min-width:0}compare-view img{border-radius:14px}footer{font-size:13px}summary{cursor:pointer;margin:16px 0;font-weight:600}
+@media(max-width:600px){compare-view{grid-template-columns:1fr}button{font-size:13px;padding:6px 10px}}
+</style>
+<small>BUILDER MCP　/　METAL　·　106 个方块</small>
+<h1>同一座门架，21 种光影</h1>
+<p>选择地板和时间，比较墙面、灯光与地面投影。下方可以单独挑两种并排看。</p>
+<nav aria-label="测试场景"></nav>
+<details open><summary>并排对照</summary><compare-view></compare-view></details>
+<main></main>
+<footer>使用 Apple M4 Pro 和编辑器的 Metal 渲染管线离屏绘制。门架沿用原有方块坐标，使用基础贴图，灯笼和锁链用简化模型，未连接机壳材质。午后为 14:30，夜间为 00:00。橡木板场景关闭投影。<br>BSL 与 MakeUp 为部分移植，其他为光照和色调近似，不能用于判断原包在游戏内的帧率或完整视觉效果。</footer>
+<script>
+const items=__PROFILES__;
+const modes=['棋盘 · 午后','棋盘 · 深夜','草地','石砖','橡木板 · 无投影','无地板'];
+const main=document.querySelector("main"), nav=document.querySelector("nav"), pair=document.querySelector("compare-view");
+function read(k,d){try{return localStorage.getItem('builder30238'+k)??d}catch{return d}}
+function save(k,v){try{localStorage.setItem('builder30238'+k,v)}catch{}}
+let mode=Number(read('mode',0));
+function card(item,el){
+el.replaceChildren();
+const img=document.createElement('img');img.alt=item.name;img.src='frames/'+item.id+'-'+mode+'.png';img.dataset.key=item.id;
+const box=document.createElement('div'),h=document.createElement('h2'),desc=document.createElement('p');
+h.textContent=item.name+'  '+item.version;
+desc.textContent=([3,7].includes(item.id)?'部分移植':'近似预览')+' · '+item.detail;
+box.append(h,desc);el.append(img,box)
+}
+items.forEach(item=>{const a=document.createElement('article');card(item,a);main.append(a)});
+for (let i of [0,1]){
+const el=document.createElement('section'),sel=document.createElement('select'),a=document.createElement('article');
+el.style.minWidth='0';sel.setAttribute('aria-label',i?'右侧光影':'左侧光影');
+items.forEach(item=>sel.add(new Option(item.name,item.id)));sel.value=read('pair'+i,i?'4':'3');
+sel.onchange=()=>{card(items.find(it=>it.id==sel.value)??items[0],a);save('pair'+i,sel.value)};sel.onchange();el.append(sel,a);pair.append(el);
+}
+modes.forEach((m,i)=>{
+const b=document.createElement('button');b.textContent=m;nav.append(b);b.setAttribute('aria-pressed',i===mode);
+b.onclick=()=>{mode=i;save('mode',i);nav.querySelectorAll('button').forEach(k=>k.setAttribute('aria-pressed',k===b));document.querySelectorAll('img').forEach(im=>im.src='frames/'+im.dataset.key+'-'+i+'.png')};
+});
+</script></html>

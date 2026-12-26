@@ -1,0 +1,234 @@
+/* AppKit supplies the title bar and tool picker. The document surface follows
+   the same system appearance inside the shared WebKit editing view. */
+:root.mac-studio {
+  color-scheme: light dark;
+  font: 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --text: light-dark(#20242a, #f0f1f4);
+  --muted: light-dark(#4d5663, #bac0ca);
+  --dim: light-dark(#626c77, #aab3bf);
+  --surface: light-dark(#eef0f3, #282c32);
+  --base: light-dark(#e5e9ed, #1f2329);
+  --panel: light-dark(rgb(248 249 250 / 64%), rgb(40 44 49 / 52%));
+  --tabs: 0px;
+  --safe-top: calc(var(--title-inset, 52px) + var(--tabs));
+  --panel-raised: light-dark(#f4f5f7, #34383f);
+  --line: light-dark(#151a251f, #ffffff24);
+  --line-soft: light-dark(#151a2512, #ffffff14);
+  --control: light-dark(#26303b0a, #ffffff0c);
+  --hover: light-dark(#23324516, #ffffff1c);
+  --accent: light-dark(#0065ca, #81beff);
+  --accent-bright: var(--accent);
+  --selection: light-dark(#cfe5ff, #334d68);
+  --rim: light-dark(#ffffffcb, #ffffff29);
+  --lift: 0 2px 6px #0c18200d, 0 10px 28px #0c182011;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --left: clamp(224px, 19vw, 278px);
+  --right: clamp(218px, 18vw, 260px);
+  color: var(--text); background: var(--base); accent-color: var(--accent);
+}
+.mac-studio.hide-library { --left: 0px; }
+.mac-studio body { display: block; }
+.mac-studio.hide-inspector { --right: 0px; }
+.mac-studio:has(.project-tab:nth-child(2)) { --tabs: 40px; }
+.mac-studio .topbar, .mac-studio.hide-library .library, .mac-studio.hide-inspector .inspector,
+.mac-studio .viewbar, .mac-studio .view-presets, .mac-studio .canvas-hints,
+.mac-studio .help-button, .mac-studio .statusbar { display: none; }
+.mac-studio .editor-header { position: absolute; z-index: 3; top: var(--title-inset, 52px); left: 8px; right: 8px; border: 0; background: transparent; }
+.mac-studio .editor-header:not(:has(.project-tab:nth-child(2))) { display: none; }
+.mac-studio .workspace { position: absolute; inset: 0; grid-template-columns: var(--left) minmax(0,1fr) var(--right); grid-template-rows: minmax(0,1fr); }
+.mac-studio .editor { grid-area: 1 / 1 / 2 / -1; position: relative; display: block; }
+.mac-studio .viewport { position: absolute; inset: 0; background: light-dark(#fff, #000); }
+.mac-studio :is(.library,.inspector) {
+  position: relative; z-index: 2; grid-row: 1; margin: calc(var(--safe-top) + 5px) 8px 8px; overflow: hidden;
+  color: var(--text); background: var(--panel); backdrop-filter: blur(12px) saturate(1.12);
+  border: 1px solid var(--rim); border-radius: 18px; box-shadow: var(--lift);
+}
+.mac-studio.studio-system-glass :is(.library,.inspector) {
+  background: transparent; backdrop-filter: none; border-color: transparent; box-shadow: none;
+}
+.mac-studio .library { grid-column: 1; margin-right: 0; }
+.mac-studio .inspector { grid-column: 3; margin-left: 0; }
+.mac-studio.studio-starting :is(.library,.inspector) { visibility: hidden; }
+.mac-studio .view-widget { top: calc(var(--safe-top) + 7px); right: calc(var(--right) + 12px); }
+.mac-studio .mac-tool-anchor { position: absolute; width: 42px; height: 256px; right: calc(var(--right) + 12px); top: calc(50% + var(--safe-top) / 2); transform: translateY(-50%); pointer-events: none; }
+.mac-studio .studio-status, .mac-studio .studio-progress { position: absolute; pointer-events: none; inset-inline: calc(var(--left) + 14px) calc(var(--right) + 14px); text-align: center; font-size: 12px; color: var(--text); text-shadow: 0 1px 3px var(--base); }
+.mac-studio .studio-status { bottom: 16px; opacity: 0; transition: opacity .17s; }
+.mac-studio .studio-status.visible { opacity: 1; }
+.mac-studio .studio-progress { top: calc(var(--safe-top) + 10px); }
+.mac-studio #work-layer { width: 76px; max-width: 100%; height: 26px; padding-inline: 7px; font: inherit; }
+.mac-studio :is(.edition,.coordinates) { padding: 0; border: 0; font: inherit; }
+.mac-studio .studio-filter { margin: 5px 0; color: var(--muted); font-size: 12px; }
+.mac-studio .studio-filter summary { cursor: pointer; padding-block: 5px; overflow-wrap: anywhere; }
+.mac-studio .studio-filter .palette-select { grid-template-columns: 58px minmax(0, 1fr); gap: 9px; margin-block: 5px; font-size: 12px; }
+.mac-studio .palette-select select { width: 100%; min-width: 0; height: 27px; color: var(--text); font: inherit; }
+.mac-studio .studio-filter .palette-highlight { margin: 8px 0 10px; font-size: 11px; }
+.mac-studio .studio-brush { margin: 0; padding: 10px 15px; border-bottom: 1px solid var(--line-soft); }
+.mac-studio .studio-brush:empty { display: none; }
+.mac-studio .inspector-scroll { display:flex; flex-direction:column; }
+.mac-studio .inspector-scroll > section { flex:none; }
+.mac-studio .inspector-scroll:has(#transform[hidden]) .scene-section { order:-1; }
+.mac-studio .library-top { padding: 2px 14px 9px; }
+.studio-action-label { display: none; }
+.mac-studio .library :is(h1,.palette-select span,.palette-favorites,#pack-manager) > svg,
+.mac-studio .inspector :is(h2,h3,.selection-empty) > svg, .mac-studio .pack-emblem { display: none; }
+.mac-studio .studio-action-label, .mac-studio .palette-favorites span { display: inline; }
+.mac-studio #scene-settings .studio-action-label { display: none; }
+.mac-studio #scene-settings { height: 24px; width: 24px; }
+.mac-studio .scene-stats { gap: 7px; margin-top: 9px; }
+.mac-studio .scene-stats > div { display: grid; grid-template-columns: minmax(60px, .82fr) minmax(0, 1.18fr); gap: 8px; align-items: center; font-size: 12px; }
+.mac-studio .scene-stats dd { margin: 0; text-align: start; font: inherit; font-variant-numeric: tabular-nums; }
+.mac-studio #cursor-position { white-space: normal; }
+.mac-studio #transform { --row-label: 32px; gap: 6px; }
+.mac-studio .studio-axis-headings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin-inline-start: var(--row-label); text-align: center; font-size: 10px; color: var(--muted); }
+.mac-studio #transform fieldset { position: relative; padding-inline-start: var(--row-label); }
+.mac-studio #transform legend { position: absolute; inset: 0 auto 0 0; display: grid; align-content: center; padding: 0; font-size: 12px; }
+.mac-studio .axis-inputs label { padding: 0 2px; gap: 0; font: 12px -apple-system,sans-serif; }
+.mac-studio .axis-inputs label > span, .mac-studio [data-rotation] > span { display: none; }
+.mac-studio .axis-inputs input { min-width: 0; text-align: center; font-variant-numeric: tabular-nums; }
+.mac-studio #transform button[type="submit"] { justify-self: end; width: calc(100% - var(--row-label)); margin-block: 2px 3px; }
+.mac-studio #transform .transform-row { display: grid; grid-template-columns: 1fr 30px 30px 1fr; gap: 4px; align-items: center; }
+.mac-studio .transform-row > span { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.mac-studio #delete-selection { justify-self: end; width: 28px; }
+.mac-studio #transform .button svg { flex: none; width: 15px; height: 15px; }
+.mac-studio #transform .button:focus-visible { outline: 2px solid var(--accent); }
+.mac-studio .panel-heading { height: 46px; }
+.mac-studio .panel-heading :is(h1,h2) { font-size: 15px; letter-spacing: -.02em; }
+.mac-studio :is(.search,input,select,.axis-inputs label) { color: var(--text); background: var(--control); border-color: var(--line); border-radius: 8px; }
+.mac-studio .search { border-radius: 11px; }
+.mac-studio :is(.axis-inputs,.search) input { background: transparent; border: 0; }
+.mac-studio .search:focus-within { border-color: var(--accent); }
+.mac-studio kbd, .mac-studio :is(.count,.small-count,.selected-block-thumbnail) { color: var(--muted); background: var(--control); border-color: var(--line-soft); }
+.mac-studio kbd { font-family: -apple-system, sans-serif; }
+.mac-studio :is(.filters,.view-presets) button { border-radius: 10px; color: var(--muted); }
+.mac-studio .filters {
+  display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 0; margin-top: 8px;
+  padding: 3px; border-radius: 999px; border: 1px solid var(--line-soft);
+  background: light-dark(#17273812,#0c131b55);
+}
+.mac-studio .filters button { height: 24px; min-width: 0; padding: 0 2px; border: 0; border-radius: 999px; }
+.mac-studio .filters button[aria-pressed="true"], .mac-studio .filters button[aria-pressed="true"]:hover:not(:disabled) {
+  color: var(--text); background: light-dark(#fffffff0,#697482c2); box-shadow: 0 1px 3px #11192326;
+}
+.mac-studio .filters button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mac-studio .studio-palette-well {
+  flex: 1 1 0; min-height: 0; display: flex; margin: 0 9px 8px; overflow: hidden;
+  border-radius: 13px; border: 1px solid var(--line-soft); background: light-dark(#fdfdff48,#0c141d30);
+  --fade-top: 0px; --fade-bottom: 0px;
+}
+.mac-studio .studio-palette-well.has-items-above { --fade-top: 15px; }
+.mac-studio .studio-palette-well.has-items-below { --fade-bottom: 15px; }
+.mac-studio .palette-scroll {
+  padding: 9px 4px 10px; scroll-padding-block: 16px; overscroll-behavior: contain;
+  mask-image: linear-gradient(to bottom, transparent, black var(--fade-top), black calc(100% - var(--fade-bottom)), transparent);
+}
+.mac-studio .palette { gap: 6px 3px; }
+.mac-studio .tile { background: transparent; border: 1px solid transparent; border-radius: 10px; color: var(--text); }
+.mac-studio .tile[aria-pressed="true"] { background: var(--selection); border-color: var(--accent); color: var(--text); }
+.mac-studio .banner-layer .icon-button { width: auto; padding-inline: 6px; font-size: 11px; }
+.mac-studio .tile canvas { filter: drop-shadow(0 2px 1px #13233226); }
+.mac-studio .inspector-section h3, .mac-studio :is(.selection-empty strong,.scene-stats dd,.coordinates,.shortcuts dt) { color: var(--text); }
+.mac-studio :is(.property,.selected-block-card code) { color: var(--muted); }
+.mac-studio :is(.selection-empty,.selected-block-card,.pack-row,.brush-popover,.dialog,.toast) { border-radius: 13px; border-color: var(--line); }
+.mac-studio .selection-empty { border: 0; background: none; align-items: start; margin-top: 6px; padding: 0; }
+.mac-studio .selection-empty > strong { display:none; }
+.mac-studio :is(.pack-row,.selected-block-card,.pack-footer,.pack-progress,.project-tabs,.project-tab,.toolbar-divider) { background: var(--control); }
+.mac-studio .project-tabs { padding: 4px 10px; }
+.mac-studio .project-tab { border-color: transparent; color: var(--muted); border-radius: 8px; }
+.mac-studio .project-tab:has([aria-current]) { background: var(--surface); color: var(--text); border-color: var(--line); }
+.mac-studio :is(.quiet,.subtle,.icon-button) { color: var(--muted); border-radius: 9px; }
+.mac-studio :is(.button.subtle,.button.quiet) { border-color: var(--line); background: var(--control); color: var(--text); }
+.mac-studio :is(.icon-button,.tile,.quiet,.subtle,.tile-favorite,.palette-favorites,.filters button,.view-presets button):hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.mac-studio :is(.icon-button,.palette-favorites)[aria-pressed="true"] { background: var(--selection); color: var(--accent); border-color: transparent; }
+.mac-studio .button.primary { background: light-dark(#006acb,#126bc3); border-color: transparent; color: white; border-radius: 14px; }
+.mac-studio .danger { color: light-dark(#ad2c25,#ff9b91); }
+.mac-studio :is(.dialog,.brush-popover,.toast,.menu) { color: var(--text); background: var(--panel-raised); border: 1px solid var(--rim); border-radius: 17px; box-shadow: 0 12px 48px #10182838; }
+.mac-studio .dialog::backdrop { background: #1a22323d; }
+.mac-studio .dialog-header { padding: 18px; }
+.mac-studio .dialog-actions { padding: 12px 16px; }
+.mac-studio :is(.dialog-error,.pack-row .pack-load-error,.mcp-setting-note.error) { color: light-dark(#a73021,#ffa591); }
+.mac-studio .pack-footer { padding: 11px 14px; border-color: var(--line-soft); }
+.mac-studio .viewbar .toolbar-divider { background: var(--line); }
+@media (prefers-contrast: more) {
+  :root.mac-studio { --line: light-dark(#707780,#a7b0bb); --rim: var(--line); --dim: var(--text); --muted: var(--text); }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root.mac-studio { --panel: var(--surface); }
+  .mac-studio :is(.library,.inspector,.view-actions,.view-presets,.help-button) { backdrop-filter: none; }
+  .mac-studio.studio-system-glass :is(.library,.inspector) {
+    -apple-visual-effect: none !important; background: var(--surface); border-color: var(--line);
+  }
+  .mac-studio .studio-palette-well { background: var(--base); }
+}
+
+/* Numeric fields and their paired stepper use separate tonal surfaces. */
+:root.mac-studio {
+  --field-fill: light-dark(#1717200c, #ffffff12);
+  --button-fill: light-dark(#17172012, #ffffff19);
+}
+.mac-studio :is(.button,.palette-favorites,.icon-button,.search,select,.count,.small-count) { border:0; border-radius:999px; }
+.mac-studio :is(.button.subtle,.button.quiet,.palette-favorites,.search,select) { background:var(--button-fill); }
+.mac-studio :is(.button,.button.subtle,.button.quiet):hover:not(:disabled) { background:var(--hover); }
+.mac-studio .button.primary { background:light-dark(#006acb,#126bc3); }
+.mac-studio .button.primary:hover:not(:disabled) { background:light-dark(#137ad5,#267bd2); }
+.mac-studio .studio-palette-well, .mac-studio .tile { border:0; }
+.mac-studio .tile[aria-pressed="true"] { background:var(--selection); }
+.mac-studio .library-top { padding-bottom:0; }
+.mac-studio .pack-footer { border:0; background:none; padding:3px 12px; }
+.mac-studio .pack-footer .pack-caption { display:flex; align-items:baseline; gap:6px; flex-wrap:wrap; }
+.mac-studio .pack-footer .pack-caption strong { font-size:11px; }
+.mac-studio .pack-footer .pack-caption span { font-size:10px; }
+.mac-studio .studio-library-tools { display:flex; align-items:center; gap:5px; padding:6px 9px 9px; }
+.mac-studio .studio-library-tools .search { border:0; border-radius:999px; background:var(--button-fill); flex:1; min-width:0; height:30px; padding:0 10px; }
+.mac-studio .studio-library-tools .search > svg { display:block; flex:none; }
+.mac-studio .studio-library-tools .search kbd { display:none; }
+.mac-studio .studio-library-tools .search:focus-within { outline:2px solid var(--accent); outline-offset:1px; }
+.mac-studio .studio-filter-button { flex:none; position:relative; display:grid; place-items:center; width:30px; height:30px; padding:0; border:0; border-radius:50%; background:var(--button-fill); color:var(--text); }
+.mac-studio .studio-filter-button svg { width:15px; height:15px; }
+.mac-studio .studio-filter-button.active { color:var(--accent); background:var(--selection); }
+.mac-studio .studio-filter-summary { padding:3px 12px 0; color:var(--accent); font-size:11px; }
+.mac-studio .studio-popover { position:fixed; inset:auto; margin:0; padding:12px; border:0; border-radius:14px; color:var(--text); background:var(--panel-raised); box-shadow:0 4px 24px #0004; font:12px -apple-system,sans-serif; }
+.mac-studio .studio-popover .palette-select { grid-template-columns:58px 1fr; }
+.mac-studio .studio-popover button { border:0; border-radius:999px; padding:4px 8px; color:var(--text); background:var(--button-fill); }
+.mac-studio .studio-popover .palette-highlight { padding-top:8px; border-top:1px solid var(--line-soft); }
+.mac-studio .studio-stepfield { display:grid; grid-template-columns:minmax(0,1fr) 15px; gap:2px; align-items:center; min-width:0; }
+.mac-studio .studio-stepfield input, .mac-studio #work-layer { width:100%; min-width:0; height:23px; padding:0 3px; border:0; border-radius:6px; background:var(--field-fill); text-align:right; font:12px -apple-system,sans-serif; font-variant-numeric:tabular-nums; appearance:textfield; }
+.mac-studio .studio-stepfield input::-webkit-inner-spin-button, .mac-studio .studio-stepfield input::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+.mac-studio .studio-stepper { display:grid; grid-template-columns:minmax(0,1fr); justify-content:stretch; grid-template-rows:1fr 1fr; gap:1px; height:23px; overflow:hidden; border-radius:6px; }
+.mac-studio .studio-stepper button { display:grid; place-items:center; min-width:0; padding:0; border:0; border-radius:0; color:var(--text); background:var(--button-fill); }
+.mac-studio .studio-stepper button::after { content:''; width:4px; height:4px; box-sizing:content-box; border-top:1.4px solid currentColor; border-left:1.4px solid currentColor; transform:translateY(1px) rotate(45deg); }
+.mac-studio .studio-stepper .down::after { transform:translateY(-1px) rotate(225deg); }
+.mac-studio .studio-stepper button:active { background:var(--selection); color:var(--accent); }
+.mac-studio .studio-stepper button:focus-visible { outline-offset:-2px; }
+.mac-studio .studio-plane dd:has(#work-layer) { max-width:80px; }
+.mac-studio #transform .transform-row { grid-template-columns:1fr 28px 28px 1fr; }
+.mac-studio #transform fieldset { min-height:23px; }
+.mac-studio .studio-axis-headings { padding-right:0; }
+.mac-studio #studio-hotbar {
+  --slot:clamp(25px, 3vw, 40px);
+  position:absolute; z-index:1; width:max-content; max-width:calc(100% - var(--left) - var(--right) - 14px);
+  left:calc((100% + var(--left) - var(--right)) / 2); bottom:12px; transform:translateX(-50%);
+  display:flex; align-items:center; padding:4px; gap:1px; border:0; border-radius:999px;
+  background:light-dark(#f0f0f1eb,#323234ed); backdrop-filter:blur(18px); box-shadow:0 3px 12px #0002;
+  user-select:none; -webkit-user-select:none;
+}
+.mac-studio.studio-system-glass #studio-hotbar { -apple-visual-effect:-apple-system-glass-material; background:light-dark(#efeff24d,#25252770); }
+.mac-studio #studio-hotbar button {
+  position:relative; display:grid; place-items:center; width:var(--slot); height:var(--slot); aspect-ratio:1;
+  padding:0; margin:0; border:0; border-radius:50%; background:transparent; color:var(--text); flex:0 0 var(--slot);
+}
+.mac-studio #studio-hotbar button:hover { background:var(--hover); }
+.mac-studio #studio-hotbar button[aria-pressed="true"],.mac-studio #studio-hotbar button.drop-target { background:light-dark(#007aff,#0a84ff); color:white; }
+.mac-studio #studio-hotbar :is(canvas,img) { width:70%; height:70%; pointer-events:none; }
+.mac-studio #hotbar-add { font:22px -apple-system,sans-serif; }
+.mac-studio.native-hotbar #studio-hotbar { opacity:0; }
+.mac-studio #studio-hotbar .unavailable::after { content:'?'; color:var(--dim); font-size:15px; }
+.mac-studio #hotbar-menu button { width:100%; }
+.mac-studio .studio-status { bottom:70px; }
+.mac-studio .studio-block-drag { position:fixed; z-index:30; left:0; top:0; pointer-events:none; padding:5px 10px; border-radius:999px; color:var(--text); background:var(--panel-raised); box-shadow:var(--lift); }
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more){
+  .mac-studio #studio-hotbar { -apple-visual-effect:none!important; backdrop-filter:none; background:var(--surface)!important; }
+}
+
+html:not(.mac-studio) .studio-shortcut { display:none; }
+.mac-studio .studio-number-setting { display:grid; gap:6px; }
+.mac-studio .studio-number-setting .studio-stepfield { max-width:112px; }

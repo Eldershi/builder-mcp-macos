@@ -1,0 +1,2215 @@
+import {
+  Box, Boxes, BoxSelect, Check, ChevronDown, CircleAlert, CircleDot, CircleHelp, ClipboardPaste, Copy,
+  Download, Eraser, FileBox, FilePlus, FolderArchive, FolderOpen, Grid3x3, GripVertical, ImageDown, Languages, Layers, Mouse, MousePointer2,
+  Move3d, Package, PackagePlus, PaintBucket, Pipette, Play, Plus, Redo2, RefreshCw, Replace, RotateCcw, RotateCw,
+  Save, Scan, ScanLine, Search, Settings2, SlidersHorizontal, Square, SquareDashedMousePointer, Star, Trash2, Undo2, X, createElement,
+} from 'lucide';
+import { isAbsolute } from '@tauri-apps/api/path';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import Sortable from 'sortablejs';
+import './styles.css';
+import './mac-workspace.css';
+import { createHotbar } from './mac-hotbar.js';
+import { attachMacWorkspace, installStepper, presentMacExport } from './mac-workspace.js';
+import { blockEntityKind, defaultJigsaw, DYE_COLORS, MAX_BANNER_LAYERS } from './block-entities.js';
+import {
+  chooseStructureFiles, configureMcp, connectMcp, decodeBase64, desktop, fileInfo, minecraftTranslations, PACK_ARCHIVE_FORMATS,
+  packsOnDisk, readBrowserStructureFile, readStructureFile, safeFilename, saveFile, saveReplayFile, saveStructureAs, saveStructureFile, structureFileInfo, STRUCTURE_FORMATS,
+} from './desktop.js';
+import { editorMcp } from './editor-mcp.js';
+import { bindHeaderMenus } from './header-menus.js';
+import { mcpResourcePackSource } from './desktop.js';
+import { DEFAULT_LOCALE, ENGLISH_LOCALE, LOCALE_KEY, localeName, normalizeLocale } from './locales.js';
+import { dataVersionFor, minecraftVersionFor, MINECRAFT_RELEASES } from './minecraft-versions.js';
+import { ModelPreview } from './model-preview.js';
+import { BlockCatalog, loadArchive } from './resource-pack.js';
+import { BuildScene, boundsOf, cellKey, emptyProject, MAX_COORDINATE, samePoint } from './scene.js';
+import { DEFAULT_CAMERA_PRESET, drawCompass, Viewport } from './viewport.js';
+
+const byId = id => document.getElementById(id);
+const headerMenus = bindHeaderMenus(byId('topbar'));
+const palette = byId('palette');
+const paletteScroll = byId('palette-scroll');
+const paletteSearch = byId('palette-search');
+const paletteHighlight = byId('palette-highlight');
+const paletteFavorites = byId('palette-favorites');
+const brushPopover = byId('brush-popover');
+const brushFields = byId('brush-properties');
+const modIdFilter = byId('block-mod-id');
+const unsavedDialog = byId('unsaved-dialog');
+const packList = byId('pack-list');
+const packImportButtons = document.querySelectorAll('[data-pack-type]');
+const packProgressPanels = document.querySelectorAll('[data-pack-progress]');
+const toolButtons = document.querySelectorAll('[data-tool]');
+const recordButton = byId('record-edits');
+const replayButton = byId('replay-edits');
+const replayProgress = byId('replay-progress');
+const playbackLocks = document.querySelectorAll('.library, .inspector, #studio-hotbar, #work-layer, #tools, #frame, .viewbar [data-preset]');
+const projectionButtons = document.querySelectorAll('[data-projection]');
+const presetButtons = document.querySelectorAll('[data-preset]');
+const compass = byId('compass');
+const compassEndpoints = new Map([...document.querySelectorAll('[data-axis-view]')].map(button => [button.dataset.axisView, button]));
+const brushTools = new Set(['place', 'replace', 'fill']);
+const PALETTE_PAGE_SIZE = 120;
+const FAVORITES_KEY = 'buildermcp.blockFavorites';
+const MCP_ACCESS_KEY = 'buildermcp.mcpAccess';
+const REPLAY_STEP_MS = 200;
+const modelPreview = new ModelPreview();
+const icons = {
+  box: Box, boxes: Boxes, 'box-select': BoxSelect, check: Check, 'chevron-down': ChevronDown,
+  'circle-alert': CircleAlert, 'circle-dot': CircleDot, 'circle-help': CircleHelp, 'clipboard-paste': ClipboardPaste, copy: Copy, download: Download,
+  eraser: Eraser, 'file-box': FileBox, 'file-plus': FilePlus, 'folder-archive': FolderArchive, 'folder-open': FolderOpen,
+  'grid-3x3': Grid3x3, 'grip-vertical': GripVertical, 'image-down': ImageDown,
+  languages: Languages, layers: Layers, mouse: Mouse, 'mouse-pointer-2': MousePointer2, 'move-3d': Move3d, package: Package,
+  'package-plus': PackagePlus, 'paint-bucket': PaintBucket, pipette: Pipette, play: Play, plus: Plus, 'redo-2': Redo2, 'refresh-cw': RefreshCw, replace: Replace,
+  'rotate-ccw': RotateCcw, 'rotate-cw': RotateCw, save: Save, scan: Scan, 'scan-line': ScanLine, search: Search,
+  'settings-2': Settings2, 'sliders-horizontal': SlidersHorizontal, square: Square, 'square-dashed-mouse-pointer': SquareDashedMousePointer,
+  star: Star, 'trash-2': Trash2, 'undo-2': Undo2, x: X,
+};
+
+const macSymbols = {
+  "mouse-pointer-2": "cursorarrow",
+  "plus": "plus.app",
+  "replace": "arrow.left.arrow.right",
+  "eraser": "eraser.fill",
+  "square-dashed-mouse-pointer": "rectangle.dashed",
+  "paint-bucket": "square.stack.3d.up.fill",
+  "pipette": "eyedropper.halffull",
+  "grid-3x3": "grid",
+  "scan": "scope",
+  "circle-dot": "record.circle",
+  "play": "play.circle",
+  "square": "stop.circle",
+  "circle-help": "command",
+  "file-plus": "plus.rectangle",
+  "folder-open": "folder.fill",
+  "save": "tray.and.arrow.down",
+  "settings-2": "slider.horizontal.3",
+  "x": "xmark",
+  "download": "square.and.arrow.up.on.square",
+  "file-box": "document",
+  "image-down": "photo.on.rectangle",
+  "chevron-down": "chevron.down",
+  "undo-2": "arrow.uturn.backward",
+  "redo-2": "arrow.uturn.forward",
+  "copy": "document.on.document",
+  "clipboard-paste": "document.on.clipboard",
+  "box-select": "square.dashed.inset.filled",
+  "scan-line": "square.dashed",
+  "move-3d": "arrow.up.and.down.and.arrow.left.and.right",
+  "rotate-ccw": "rotate.left",
+  "rotate-cw": "rotate.right",
+  "trash-2": "trash",
+  "sliders-horizontal": "switch.2",
+  "box": "cube",
+  "layers": "square.stack.3d.up",
+  "check": "checkmark.circle.fill",
+  "circle-alert": "exclamationmark.triangle.fill",
+  "mouse": "computermouse",
+  "boxes": "square.grid.3x3",
+  "search": "magnifyingglass",
+  "star": "bookmark",
+  "languages": "character.bubble",
+  "package": "shippingbox.fill",
+  "folder-archive": "folder.badge.plus",
+  "package-plus": "archivebox",
+  "grip-vertical": "line.3.horizontal",
+  "refresh-cw": "arrow.clockwise"
+};
+
+function icon(name, macSymbol = macSymbols[name]) {
+  const svg = createElement(icons[name], { 'aria-hidden': 'true' });
+  if (macSymbol) svg.dataset.macSymbol = macSymbol;
+  return svg;
+}
+
+for (const element of document.querySelectorAll('[data-icon]')) {
+  const svg = icon(element.dataset.icon, element.dataset.macSymbol);
+  svg.setAttribute('class', element.className);
+  element.replaceWith(svg);
+}
+
+for (const element of document.querySelectorAll('[data-desktop-format]')) {
+  element.hidden = !desktop;
+  element.disabled = !desktop;
+}
+
+const projectClipboard = { selection: null };
+let activeProject = createProjectTab(emptyProject(), null, true);
+const projectTabs = [activeProject];
+let build = activeProject.scene;
+let unobserveScene;
+const macEditor = desktop && navigator.platform.startsWith('Mac');
+let hotbar;
+let locale = macEditor ? DEFAULT_LOCALE : normalizeLocale(localStorage.getItem(LOCALE_KEY)) ?? DEFAULT_LOCALE;
+let catalog = new BlockCatalog([], locale);
+let officialVersion = null;
+let officialLocales = [];
+let officialLanguages = new Map();
+const languageRequests = new Set();
+let brush = null;
+let brushEntity;
+let brushPopoverTile;
+let tool = 'select';
+let category = 'all';
+let favoritesOnly = false;
+let favoriteBlocks = readBlockFavorites();
+let firstCorner = null;
+let focusPreset = DEFAULT_CAMERA_PRESET;
+let paletteLimit = PALETTE_PAGE_SIZE;
+let paletteCatalog;
+let packs = new Map();
+let packBusy = false;
+let packQueue = Promise.resolve();
+let projectBusy = false;
+let recording = null;
+let lastRecording = null;
+let playback = null;
+let activeReplayExport = null;
+const replayExports = new Map();
+let mcp = { url: '', error: desktop ? '' : '请使用桌面应用启动 MCP 服务。' };
+let viewport;
+let toastTimer;
+const mcpAccessNotes = {
+  disabled: '拒绝所有 MCP 工具调用。',
+  read_only: '可查看项目、方块、截图、模型预览和回放导出进度。',
+  read_write: '可编辑场景、操作视图并打开、保存或导出文件。',
+};
+const storedMcpAccess = localStorage.getItem(MCP_ACCESS_KEY);
+let mcpAccess = Object.hasOwn(mcpAccessNotes, storedMcpAccess) ? storedMcpAccess : 'read_write';
+let mcpSettingsBusy = false;
+let allowMcpPackImport = false;
+
+const tools = {
+  select: '点击选择，Shift + 点击多选',
+  place: '点击放置方块',
+  replace: '点击已有方块替换，点击选区内的方块可替换整个选区',
+  erase: '点击擦除方块',
+  box: '点击框选区域的第一个角点',
+  fill: '点击填充区域的第一个角点',
+  pick: '点击吸取方块及其状态',
+  paste: '左键确认粘贴，Esc 取消',
+};
+
+function status(message) {
+  byId('status-message').textContent = message;
+}
+
+function toast(message, error = false) {
+  const element = byId('toast');
+  clearTimeout(toastTimer);
+  element.classList.toggle('error', error);
+  element.replaceChildren(icon(error ? 'circle-alert' : 'check'), document.createTextNode(message));
+  element.hidden = false;
+  toastTimer = setTimeout(() => { element.hidden = true; }, error ? 6500 : 2900);
+}
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function handleError(error) {
+  toast(errorMessage(error), true);
+}
+
+function onClick(id, action) {
+  byId(id).addEventListener('click', async event => {
+    try { await action(event); }
+    catch (error) { handleError(error); }
+  });
+}
+
+function isProjectDirty(project = activeProject) {
+  return project.scene.revision !== project.savedRevision;
+}
+
+function requireSavedProject(discardUnsaved = false) {
+  if (typeof discardUnsaved !== 'boolean') throw new Error('discard_unsaved must be a boolean.');
+  if (!discardUnsaved && isProjectDirty()) {
+    throw new Error('Save the current project or set discard_unsaved to true to replace it.');
+  }
+}
+
+function toggleTool(next) {
+  if (!brush && brushTools.has(next)) {
+    status('请先在方块库选择方块');
+    return;
+  }
+  tool = next;
+  if (!brushTools.has(next)) hotbar?.forgetSelection();
+  firstCorner = null;
+  for (const button of toolButtons) button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
+  status(tools[tool]);
+  viewport?.setHover(null);
+  viewport?.invalidate();
+}
+
+function chooseBrush(state, switchTool = false, entity) {
+  brushPopover.hidePopover();
+  hotbar?.forgetSelection();
+  const previous = brush?.name;
+  brush = state ? catalog.state(state) : null;
+  brushEntity = brush ? entity : undefined;
+  if (!brush && brushTools.has(tool)) toggleTool('select');
+  if (brush && switchTool && !brushTools.has(tool)) toggleTool('place');
+  for (const button of toolButtons) {
+    if (brushTools.has(button.dataset.tool)) button.disabled = !brush;
+  }
+  for (const tile of palette.querySelectorAll('[data-block]')) {
+    const name = tile.dataset.block;
+    if (name !== previous && name !== brush?.name) continue;
+    const block = catalog.blocks.get(name);
+    if (block) renderPaletteTile(tile, block);
+  }
+}
+
+function blockThumbnail(state, inventory, entity, rendered) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  canvas.setAttribute('aria-hidden', 'true');
+  modelPreview.draw(catalog, state, canvas, inventory, entity).then(() => rendered?.(canvas)).catch(() => {});
+  return canvas;
+}
+
+function brushPropertyOptions(block, state) {
+  return Object.entries(block.properties).filter(([key, values]) => {
+    const current = state.properties?.[key] ?? values[0];
+    return values.some(value => value !== current);
+  });
+}
+
+function updatePaletteTileLabel(tile, block) {
+  const label = tile.lastElementChild;
+  if (label.textContent !== block.label) label.textContent = block.label;
+  tile.title = `${block.label}\n${block.name}${tile.hasAttribute('aria-haspopup') ? '\n点击设置画笔属性' : ''}`;
+}
+
+function renderPaletteTile(tile, block) {
+  const active = block.name === brush?.name;
+  const state = active ? brush : block.state;
+  const entity = active ? brushEntity : undefined;
+  tile.setAttribute('aria-pressed', String(active));
+  if (brushPropertyOptions(block, state).length) {
+    tile.setAttribute('aria-haspopup', 'dialog');
+    tile.setAttribute('aria-controls', brushPopover.id);
+    tile.setAttribute('aria-expanded', String(brushPopoverTile === tile));
+  } else {
+    for (const attribute of ['aria-haspopup', 'aria-controls', 'aria-expanded']) tile.removeAttribute(attribute);
+  }
+  updatePaletteTileLabel(tile, block);
+  const canvas = tile.querySelector('canvas');
+  if (!canvas) {
+    tile.prepend(blockThumbnail(state, !active, entity));
+    return;
+  }
+
+  // Keep the existing image visible while preparing a new state off the click handler.
+  const source = catalog;
+  setTimeout(() => {
+    const current = brush?.name === block.name ? brush : block.state;
+    if (!tile.isConnected || source !== catalog || current !== state) return;
+    modelPreview.draw(source, state, canvas, !active, entity).catch(() => {});
+  }, 0);
+}
+
+function resetPalette() {
+  paletteLimit = PALETTE_PAGE_SIZE;
+  renderPalette();
+}
+
+function readBlockFavorites() {
+  try {
+    const names = JSON.parse(localStorage.getItem(FAVORITES_KEY));
+    if (Array.isArray(names)) return new Set(names.filter(name => typeof name === 'string'));
+  } catch (error) {
+    console.warn('Could not read block favorites', error);
+  }
+  return new Set();
+}
+
+function updateFavoriteButton(button, block) {
+  const saved = favoriteBlocks.has(block.name);
+  button.setAttribute('aria-label', `收藏 ${block.label}`);
+  button.setAttribute('aria-pressed', String(saved));
+  button.title = saved ? '取消收藏' : '收藏方块';
+}
+
+function updateSearchHighlight() {
+  if (!viewport) return;
+  const query = paletteSearch.value.trim();
+  const scoped = query || (macEditor && (category !== 'all' || modIdFilter.value || favoritesOnly));
+  const match = paletteHighlight.checked && scoped ? catalog.searchMatcher(query, category, modIdFilter.value) : null;
+  viewport.setSearchHighlight(match && favoritesOnly ? name => favoriteBlocks.has(name) && match(name) : match);
+}
+
+function renderPalette(resetScroll = true) {
+  if (paletteCatalog !== catalog) {
+    brushPopover.hidePopover();
+    palette.replaceChildren();
+    paletteCatalog = catalog;
+  }
+  updateSearchHighlight();
+  const found = catalog.find(paletteSearch.value, category, modIdFilter.value);
+  const matches = favoritesOnly ? found.filter(block => favoriteBlocks.has(block.name)) : found;
+  const visible = matches.slice(0, paletteLimit);
+  byId('palette-count').textContent = matches.length.toLocaleString();
+  if (resetScroll) paletteScroll.scrollTop = 0;
+  const visibleNames = new Set(visible.map(block => block.name));
+  const cards = new Map();
+  for (const tile of palette.querySelectorAll('[data-block]')) {
+    const card = tile.parentElement;
+    if (visibleNames.has(tile.dataset.block)) cards.set(tile.dataset.block, card);
+    else {
+      if (tile === brushPopoverTile) brushPopover.hidePopover();
+      card.remove();
+    }
+  }
+
+  const more = palette.querySelector('.palette-more');
+  palette.querySelector('.palette-message')?.remove();
+  if (!matches.length) {
+    more?.remove();
+    const empty = document.createElement('p');
+    empty.className = 'palette-message';
+    empty.textContent = catalog.blocks.size ? '没有匹配的方块' : '导入资源包以加载方块';
+    if (catalog.blocks.size && favoritesOnly) {
+      empty.textContent = favoriteBlocks.size ? '没有匹配的收藏方块' : '暂无收藏方块';
+    }
+    palette.append(empty);
+    return;
+  }
+
+  let next = palette.firstElementChild;
+  for (const block of visible) {
+    let card = cards.get(block.name);
+    if (card) updatePaletteTileLabel(card.firstElementChild, block);
+    else {
+      card = document.createElement('div');
+      card.className = 'palette-card';
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = 'tile';
+      tile.dataset.block = block.name;
+      tile.append(document.createElement('span'));
+      renderPaletteTile(tile, block);
+      const favorite = document.createElement('button');
+      favorite.type = 'button';
+      favorite.className = 'tile-favorite';
+      favorite.append(icon('star'));
+      card.append(tile, favorite);
+    }
+    updateFavoriteButton(card.lastElementChild, block);
+    if (card !== next) palette.insertBefore(card, next);
+    next = card.nextElementSibling;
+  }
+  if (visible.length === matches.length) more?.remove();
+  else if (!more) {
+    const button = document.createElement('button');
+    button.className = 'button subtle palette-more';
+    button.textContent = '显示更多';
+    button.addEventListener('click', () => { paletteLimit += PALETTE_PAGE_SIZE; renderPalette(false); });
+    palette.append(button);
+  }
+  positionBrushPopover();
+}
+
+function showBrushPopover(tile, block, focusField) {
+  const properties = brushPropertyOptions(block, brush);
+  if (!properties.length) return;
+
+  brushFields.replaceChildren();
+  for (const [key, options] of properties) {
+    const current = brush.properties?.[key] ?? options[0];
+    const values = new Set(options);
+    values.add(current);
+    const select = document.createElement('select');
+    for (const value of values) select.add(new Option(value, value));
+    select.value = current;
+    select.addEventListener('change', () => {
+      brush = catalog.state({ name: brush.name, properties: { ...brush.properties, [key]: select.value } });
+      hotbar?.forgetSelection();
+      renderPaletteTile(tile, block);
+    });
+    brushFields.append(statePropertyRow(key, select));
+  }
+
+  brushPopoverTile = tile;
+  brushPopover.showPopover({ source: tile });
+  tile.setAttribute('aria-expanded', 'true');
+  positionBrushPopover();
+  if (focusField) brushFields.querySelector('select').focus({ preventScroll: true });
+}
+
+function positionBrushPopover() {
+  if (!brushPopoverTile) return;
+  const rect = brushPopoverTile.getBoundingClientRect();
+  const clip = paletteScroll.getBoundingClientRect();
+  if (rect.bottom <= clip.top || rect.top >= clip.bottom) {
+    brushPopover.hidePopover();
+    return;
+  }
+  const gap = 8;
+  const width = brushPopover.offsetWidth;
+  const left = rect.right + width + 2 * gap <= window.innerWidth ? rect.right + gap : rect.left - width - gap;
+  brushPopover.style.left = `${Math.max(gap, left)}px`;
+  brushPopover.style.top = `${Math.max(gap, Math.min(rect.top, window.innerHeight - brushPopover.offsetHeight - gap))}px`;
+}
+
+function statePropertyRow(key, field, title = key) {
+  const label = document.createElement('label');
+  label.className = 'property';
+  const caption = document.createElement('span');
+  caption.textContent = caption.title = title;
+  field.name = key;
+  label.append(caption, field);
+  return label;
+}
+
+function axisInputs(id, min) {
+  return ['X', 'Y', 'Z'].map(axis => {
+    const label = document.createElement('label');
+    const marker = document.createElement('span');
+    marker.textContent = axis;
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.step = '1';
+    input.min = String(min);
+    input.max = String(MAX_COORDINATE);
+    input.required = true;
+    input.setAttribute('aria-label', `${id === 'transform-origin' ? '原点' : '尺寸'} ${axis}`);
+    label.append(marker, input);
+    byId(id).append(label);
+    return input;
+  });
+}
+
+const originFields = axisInputs('transform-origin', -MAX_COORDINATE);
+const sizeFields = axisInputs('transform-size', 1);
+let selectionBounds;
+let inspectedBlock;
+let inspectedSelection = [];
+
+const selectionStatePanel = byId('selection-state');
+const selectionStateFields = byId('selection-state-fields');
+
+function renderSelectedBlock(selected) {
+  const first = selected[0];
+  const name = first?.state.name;
+  const sameType = Boolean(name) && selected.every(({ state }) => state.name === name);
+  byId('selected-block-card').hidden = !sameType;
+  byId('selected-block-mixed').hidden = !first || sameType;
+  if (!sameType) return;
+
+  byId('selected-block-name').textContent = catalog.label(name);
+  byId('selected-block-id').textContent = byId('selected-block-id').title = name;
+  const multiple = selected.length > 1;
+  const state = multiple ? catalog.blocks.get(name)?.state ?? first.state : first.state;
+  byId('selected-block-thumbnail').replaceChildren(blockThumbnail(state, multiple, multiple ? undefined : first.blockEntity));
+}
+
+function renderSelectionState(selected, force = false) {
+  if (!force && selected.length === inspectedSelection.length && selected.every((block, i) => block === inspectedSelection[i])) return;
+  inspectedSelection = selected;
+  selectionStatePanel.hidden = !selected.length;
+  renderSelectedBlock(selected);
+  const properties = catalog.selectionProperties(selected);
+  const fields = selectionStateFields.querySelectorAll('input, select');
+  const reuseFields = properties.length > 0 && properties.length === fields.length &&
+    properties.every(({ key, options }, i) => fields[i].name === key && fields[i].matches(options ? 'select' : 'input'));
+  const rows = properties.map(({ key, value, options }, i) => {
+    const field = reuseFields ? fields[i] : document.createElement(options ? 'select' : 'input');
+    if (options) {
+      const hasCurrent = options.includes(value);
+      const choices = options.map(choice => new Option(choice, choice));
+      if (!hasCurrent) {
+        const current = new Option(value ?? '混合值', '');
+        current.disabled = true;
+        choices.unshift(current);
+      }
+      field.replaceChildren(...choices);
+      field.value = hasCurrent ? value : '';
+      field.disabled = hasCurrent && options.length === 1;
+    } else {
+      field.value = value ?? '';
+      field.placeholder = value === undefined ? '混合值' : '';
+      field.maxLength = 64;
+    }
+    return reuseFields ? field.parentElement : statePropertyRow(key, field);
+  });
+  if (reuseFields) return;
+  if (!rows.length && selected.length) {
+    const empty = document.createElement('p');
+    empty.className = 'property-empty';
+    empty.textContent = selected.length === 1 ? '无可调方块状态' : '选区没有共有的方块状态';
+    rows.push(empty);
+  }
+  selectionStateFields.replaceChildren(...rows);
+}
+
+selectionStateFields.addEventListener('change', ({ target: field }) => {
+  const key = field.name;
+  const value = field.value.trim();
+  if (!value) {
+    renderSelectionState(inspectedSelection, true);
+    return;
+  }
+  try {
+    const updates = [];
+    for (const { pos, state } of inspectedSelection) {
+      const properties = state.properties ?? {};
+      const current = Object.hasOwn(properties, key) ? properties[key] : catalog.stateProperties(state.name)[key]?.[0];
+      if (current !== value) updates.push({ pos, state: { ...state, properties: { ...properties, [key]: value } } });
+    }
+    const changes = build.setBlocks(updates);
+    if (changes) status(`已修改 ${changes.toLocaleString()} 个方块的状态`);
+    else field.value = value;
+  } catch (error) {
+    renderSelectionState(inspectedSelection, true);
+    handleError(error);
+  }
+});
+
+selectionStateFields.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing && event.target.matches('input')) {
+    event.preventDefault();
+    event.target.blur();
+  }
+});
+
+const entityForm = byId('block-entity-form');
+const entityFields = byId('block-entity-fields');
+const addBannerLayer = byId('banner-add-layer');
+const entityTitles = { banner: '旗帜图案', chest: '箱子战利品', jigsaw: '拼图方块参数' };
+const chestLabels = { lootTable: '战利品表 ID', lootTableSeed: '战利品种子' };
+const jigsawLabels = {
+  name: '名称', target: '目标名称', pool: '目标池', final_state: '替换为',
+  joint: '连接方式', selection_priority: '选择优先级', placement_priority: '放置优先级',
+};
+
+function bannerLayer({ pattern, color }) {
+  const row = document.createElement('div');
+  row.className = 'banner-layer';
+  const patternId = document.createElement('input');
+  patternId.name = 'pattern';
+  patternId.setAttribute('aria-label', '图案 ID');
+  patternId.setAttribute('list', 'banner-pattern-ids');
+  patternId.maxLength = 256;
+  patternId.required = true;
+  patternId.value = pattern;
+  const dye = document.createElement('select');
+  dye.setAttribute('aria-label', '图案颜色');
+  dye.append(...Object.keys(DYE_COLORS).map(name => {
+    const label = catalog.label('minecraft:' + name + '_dye');
+    return new Option(label.startsWith('block.minecraft.') ? name : label, name);
+  }));
+  dye.value = color;
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'icon-button small danger';
+  remove.setAttribute('aria-label', '移除图案');
+  const label = document.createElement('span');
+  label.className = 'studio-action-label';
+  label.textContent = '移除';
+  remove.append(icon('trash-2'), label);
+  remove.addEventListener('click', () => {
+    row.remove();
+    addBannerLayer.disabled = false;
+  });
+  row.append(patternId, dye, remove);
+  return row;
+}
+
+function renderBlockEntity(block) {
+  if (inspectedBlock === block) return;
+  const previous = inspectedBlock;
+  inspectedBlock = block;
+  const kind = block && blockEntityKind(block.state.name);
+  if (kind && previous?.state.name === block.state.name && samePoint(previous.pos, block.pos) && previous.blockEntity === block.blockEntity) {
+    const joint = entityForm.elements.namedItem('joint');
+    if (joint && !block.blockEntity && joint.value === defaultJigsaw(previous.state).joint) {
+      joint.value = defaultJigsaw(block.state).joint;
+    }
+    return;
+  }
+  byId('block-entity-panel').hidden = !kind;
+  entityFields.replaceChildren();
+  if (!kind) return;
+
+  byId('block-entity-title').textContent = entityTitles[kind];
+  addBannerLayer.hidden = kind !== 'banner';
+  if (kind === 'banner') {
+    const layers = block.blockEntity?.patterns ?? [];
+    entityFields.append(...layers.map(bannerLayer));
+    addBannerLayer.disabled = layers.length >= MAX_BANNER_LAYERS;
+    return;
+  }
+  const chest = kind === 'chest';
+  const labels = chest ? chestLabels : jigsawLabels;
+  const fields = chest ? { lootTable: '', lootTableSeed: '', ...block.blockEntity } : block.blockEntity ?? defaultJigsaw(block.state);
+  for (const [key, value] of Object.entries(fields)) {
+    const field = document.createElement(key === 'joint' ? 'select' : 'input');
+    if (key === 'joint') field.append(new Option('对齐', 'aligned'), new Option('可滚动', 'rollable'));
+    else if (typeof value === 'number') {
+      field.type = 'number';
+      field.min = '-2147483648';
+      field.max = '2147483647';
+      field.step = '1';
+    } else {
+      field.maxLength = key === 'lootTableSeed' ? 20 : key === 'final_state' ? 2048 : 256;
+    }
+    if (key === 'lootTable') {
+      field.setAttribute('list', 'chest-loot-table-ids');
+      field.placeholder = '留空清除';
+    } else if (key === 'lootTableSeed') field.placeholder = '留空或 0 为随机';
+    field.required = !chest;
+    field.value = value;
+    entityFields.append(statePropertyRow(key, field, labels[key]));
+    if (macEditor && field.type === 'number') installStepper(field);
+  }
+}
+
+function updateBlockEntityOptions() {
+  byId('banner-pattern-ids').replaceChildren(...catalog.bannerPatternIds().map(id => new Option(id, id)));
+  const lootTables = document.createDocumentFragment();
+  for (const id of catalog.chestLootTableIds()) lootTables.append(new Option(id, id));
+  byId('chest-loot-table-ids').replaceChildren(lootTables);
+}
+
+addBannerLayer.addEventListener('click', () => {
+  if (entityFields.children.length >= MAX_BANNER_LAYERS) return;
+  const row = bannerLayer({ pattern: 'minecraft:stripe_top', color: 'white' });
+  entityFields.append(row);
+  addBannerLayer.disabled = entityFields.children.length >= MAX_BANNER_LAYERS;
+  row.querySelector('input').focus();
+});
+
+entityForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const block = inspectedBlock;
+  if (!block) return;
+  try {
+    const kind = blockEntityKind(block.state.name);
+    let entity = kind === 'banner'
+      ? { patterns: [...entityFields.children].map(row => ({
+        pattern: row.querySelector('input').value, color: row.querySelector('select').value,
+      })) }
+      : Object.fromEntries([...entityFields.querySelectorAll('input, select')].map(field =>
+        [field.name, field.type === 'number' ? field.valueAsNumber : field.value]));
+    if (kind === 'chest') {
+      if (!entity.lootTableSeed.trim()) delete entity.lootTableSeed;
+      if (!entity.lootTable.trim()) entity = null;
+    }
+    if (build.setBlocks([{ pos: block.pos, state: block.state, blockEntity: entity }])) status('已更新方块实体数据');
+  } catch (error) { handleError(error); }
+});
+
+function updateScene(change = {}) {
+  if (!change.selection) {
+    updateProjectTab(activeProject);
+    byId('undo').disabled = !build.history.length;
+    byId('redo').disabled = !build.future.length;
+    byId('scene-count').textContent = build.blocks.size.toLocaleString();
+    byId('scene-bounds').textContent = build.bounds?.size.join(' × ') ?? '—';
+    byId('minecraft-version').textContent = minecraftVersionFor(build.dataVersion) ?? '未知版本';
+    byId('edition').textContent = activeProject.file?.format === 'mcstructure' ? 'Minecraft Bedrock' : 'Minecraft Java';
+    byId('select-all').disabled = !build.blocks.size;
+    byId('export-image').disabled = !viewport || !build.blocks.size;
+  }
+  byId('selection-count').textContent = build.selection.size.toLocaleString();
+  byId('copy-selection').disabled = !build.selection.size;
+  byId('delete-selection').disabled = !build.selection.size;
+  byId('selection-empty').hidden = Boolean(build.selection.size);
+  byId('transform').hidden = !build.selection.size;
+  const selected = build.selected;
+  renderSelectionState(selected);
+  renderBlockEntity(selected.length === 1 ? selected[0] : null);
+  const bounds = boundsOf(selected);
+  if (bounds && (!selectionBounds || !samePoint(bounds.min, selectionBounds.min) || !samePoint(bounds.size, selectionBounds.size))) {
+    originFields.forEach((input, index) => { input.value = bounds.min[index]; });
+    sizeFields.forEach((input, index) => { input.value = bounds.size[index]; });
+  }
+  selectionBounds = bounds;
+  headerMenus.refresh();
+}
+
+function updateProjectionButtons() {
+  const projection = viewport?.projection;
+  for (const button of projectionButtons) button.setAttribute('aria-pressed', String(button.dataset.projection === projection));
+  headerMenus.refresh();
+}
+
+function frame(preset, projection) {
+  if (preset === undefined) {
+    preset = focusPreset;
+    projection = viewport?.projection;
+  }
+  viewport?.frame(preset, projection);
+  focusPreset = preset;
+  updateProjectionButtons();
+}
+
+function setProjection(projection) {
+  viewport?.setProjection(projection);
+  updateProjectionButtons();
+}
+
+async function saveViewportImage() {
+  if (!viewport) throw new Error('三维视图不可用。');
+  const filename = `${safeFilename(build.name)}-透明渲染`;
+  const { data } = await viewport.capture(1920, { transparent: true });
+  if (await saveFile(decodeBase64(data), filename, 'png')) toast('已导出透明 PNG');
+}
+
+function hover(hit) {
+  const placing = tool === 'place' || tool === 'paste';
+  const region = tool === 'box' || tool === 'fill';
+  const pos = placing ? hit?.place : region ? hit?.cell ?? hit?.place : hit?.cell;
+  byId('cursor-position').textContent = pos ? `X ${pos[0]}   Y ${pos[1]}   Z ${pos[2]}` : 'X —   Y —   Z —';
+  if (tool === 'paste' && pos) {
+    const size = build.clipboardSize;
+    const end = pos.map((n, axis) => n + size[axis] - 1);
+    const fits = [pos, end].every(corner => corner.every(n => Math.abs(n) <= MAX_COORDINATE));
+    viewport.setHover(pos, end, fits ? '#a5e191' : '#ef938b');
+    return;
+  }
+  viewport.setHover(firstCorner ?? pos, pos, tool === 'erase' ? '#ef938b' : '#ffd28b');
+}
+
+function copySelection() {
+  const copied = build.copySelection();
+  byId('paste-selection').disabled = !viewport;
+  headerMenus.refresh();
+  viewport?.invalidate();
+  toast(`已复制 ${copied.count.toLocaleString()} 个方块`);
+  return copied;
+}
+
+function clickScene(hit, event) {
+  try {
+    if (event.button === 1 || tool === 'pick') {
+      const block = hit?.cell && build.blocks.get(cellKey(hit.cell));
+      if (block) {
+        chooseBrush(block.state, true, block.blockEntity);
+        status(`已吸取 ${brush.name}`);
+      }
+      return;
+    }
+    if (tool === 'select') {
+      const keys = event.shiftKey ? new Set(build.selection) : new Set();
+      if (hit?.cell) {
+        const key = cellKey(hit.cell);
+        if (keys.has(key)) keys.delete(key);
+        else keys.add(key);
+      }
+      build.select(keys);
+      status(keys.size ? `已选中 ${keys.size.toLocaleString()} 个方块` : tools[tool]);
+      return;
+    }
+    if (!hit) return;
+    if (tool === 'paste') {
+      const changes = build.pasteSelection(hit.place);
+      toggleTool('select');
+      status(changes ? `粘贴更新了 ${changes.toLocaleString()} 个方块` : '目标位置已有相同方块');
+      return;
+    }
+    const blockEntity = brushEntity ?? null;
+    if (tool === 'place') build.setBlocks([{ pos: hit.place, state: brush, blockEntity }]);
+    if (tool === 'replace' && hit.cell) {
+      const changes = build.selection.has(cellKey(hit.cell))
+        ? build.paintSelection(brush, blockEntity)
+        : build.setBlocks([{ pos: hit.cell, state: brush, blockEntity }]);
+      status(changes ? `已替换 ${changes.toLocaleString()} 个方块` : '目标已是当前画笔状态');
+    }
+    if (tool === 'erase' && hit.cell) build.setBlocks([{ pos: hit.cell, state: null }]);
+    if (tool === 'box' || tool === 'fill') {
+      const pos = hit.cell ?? hit.place;
+      if (!firstCorner) {
+        firstCorner = pos;
+        status(`起点 (${pos.join(', ')})，点击区域的另一角`);
+        return;
+      }
+      if (tool === 'box') {
+        const count = build.selectBox(firstCorner, pos);
+        status(`已选中 ${count.toLocaleString()} 个方块`);
+      } else {
+        const count = build.fillBox(firstCorner, pos, brush, false, blockEntity);
+        status(`填充更新了 ${count.toLocaleString()} 个方块`);
+      }
+      firstCorner = null;
+      viewport.invalidate();
+    }
+  } catch (error) { handleError(error); }
+}
+
+function applyHistory(action) {
+  if (!build[action]()) return false;
+  firstCorner = null;
+  viewport?.setHover(null);
+  status(action === 'undo' ? '已撤销' : '已重做');
+  return true;
+}
+
+function updateReplayProgress() {
+  replayProgress.hidden = !recording && !playback && !activeReplayExport;
+  replayProgress.classList.toggle('recording', Boolean(recording));
+  if (recording) replayProgress.textContent = `录制中 · ${recording.steps.length.toLocaleString()} 步`;
+  if (playback) replayProgress.textContent = `回放 · ${playback.index.toLocaleString()} / ${lastRecording.steps.length.toLocaleString()}`;
+  if (activeReplayExport) {
+    const { status, framesRendered, frameCount } = activeReplayExport.info;
+    replayProgress.textContent = status === 'saving' ? '正在保存回放视频' : `导出回放 · ${framesRendered.toLocaleString()} / ${frameCount.toLocaleString()}`;
+  }
+}
+
+function replayViewLocked() {
+  return Boolean(playback || activeReplayExport?.info.status === 'rendering');
+}
+
+function updateReplayControls() {
+  const exporting = activeReplayExport?.info.status === 'rendering';
+  recordButton.disabled = !viewport || Boolean(playback || activeReplayExport);
+  replayButton.disabled = !viewport || Boolean(recording) || !lastRecording || Boolean(activeReplayExport && !exporting);
+  recordButton.classList.toggle('recording', Boolean(recording));
+  replayButton.classList.toggle('playing', replayViewLocked());
+  for (const [button, active, idleIcon, label] of [
+    [recordButton, recording, 'circle-dot', recording ? '结束录制' : '录制操作'],
+    [replayButton, replayViewLocked(), 'play', exporting ? '取消回放导出' : playback ? '停止回放' : '回放操作'],
+  ]) {
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.replaceChildren(icon(active ? 'square' : idleIcon));
+  }
+  updateReplayProgress();
+  headerMenus.refresh();
+}
+
+function startRecording() {
+  if (!viewport) throw new Error('三维视图不可用。');
+  if (playback || activeReplayExport) throw new Error('请等回放或导出结束后再录制。');
+  if (!recording) {
+    // Scene edits replace block records. Keep the starting map and reuse its block data.
+    recording = { blocks: new Map(build.blocks), steps: [] };
+    status('已开始录制方块编辑');
+    updateReplayControls();
+  }
+  return { recording: true, initialBlockCount: recording.blocks.size, stepCount: recording.steps.length };
+}
+
+function stopRecording() {
+  if (!recording) return { recording: false, stopped: false, stepCount: 0, hasReplay: Boolean(lastRecording) };
+  const stepCount = recording.steps.length;
+  if (stepCount) lastRecording = recording;
+  recording = null;
+  status(stepCount ? `已录制 ${stepCount.toLocaleString()} 步操作` : '这次录制没有方块编辑');
+  updateReplayControls();
+  return { recording: false, stopped: true, stepCount, hasReplay: Boolean(lastRecording) };
+}
+
+function enterReplayView(blocks) {
+  brushPopover.hidePopover();
+  for (const control of playbackLocks) control.inert = true;
+  viewport.startReplay(blocks);
+}
+
+function leaveReplayView() {
+  for (const control of playbackLocks) control.inert = false;
+  viewport.stopReplay();
+}
+
+function stopPlayback(message) {
+  if (!playback) return;
+  clearInterval(playback.timer);
+  playback = null;
+  try { leaveReplayView(); }
+  finally { updateReplayControls(); }
+  if (message) status(message);
+}
+
+function advancePlayback() {
+  try {
+    if (playback.index === lastRecording.steps.length) {
+      stopPlayback('回放完成');
+      return;
+    }
+    viewport.replayStep(lastRecording.steps[playback.index]);
+    playback.index++;
+    updateReplayProgress();
+  } catch (error) {
+    stopPlayback();
+    handleError(error);
+  }
+}
+
+function togglePlayback() {
+  if (activeReplayExport) {
+    cancelReplayExport('已取消回放导出');
+    return;
+  }
+  if (playback) {
+    stopPlayback('已停止回放');
+    return;
+  }
+  playback = { index: 0, timer: null };
+  try {
+    enterReplayView(lastRecording.blocks);
+    playback.timer = setInterval(advancePlayback, REPLAY_STEP_MS);
+    updateReplayControls();
+    status('正在回放操作，可按 Esc 停止');
+  } catch (error) {
+    stopPlayback();
+    throw error;
+  }
+}
+
+function cancelReplayExport(message) {
+  const job = activeReplayExport;
+  if (job?.info.status !== 'rendering') return;
+  job.controller.abort();
+  job.info.status = 'cancelled';
+  activeReplayExport = null;
+  try { leaveReplayView(); }
+  finally { updateReplayControls(); }
+  if (message) status(message);
+}
+
+async function runReplayExport(job, take, { canvas, draw }, path, overwrite) {
+  const { info, controller: { signal } } = job;
+  try {
+    let video;
+    try {
+      enterReplayView(take.blocks);
+      const { encodeReplayVideo } = await import('./replay-video.js');
+      signal.throwIfAborted();
+      video = await encodeReplayVideo(canvas, {
+        frameCount: info.frameCount, frameDuration: REPLAY_STEP_MS / 1000, signal,
+        drawFrame: index => {
+          if (index) viewport.replayStep(take.steps[index - 1]);
+          return draw(index * REPLAY_STEP_MS, signal);
+        },
+        onFrame: index => {
+          if (signal.aborted) return;
+          info.framesRendered = index + 1;
+          updateReplayProgress();
+        },
+      });
+    } finally {
+      if (!signal.aborted) leaveReplayView();
+    }
+    signal.throwIfAborted();
+    info.status = 'saving';
+    updateReplayControls();
+    const saved = await saveReplayFile(video, path, overwrite);
+    Object.assign(info, saved, { status: 'completed' });
+    status('已导出回放视频');
+  } catch (error) {
+    if (!signal.aborted) {
+      Object.assign(info, { status: 'failed', error: errorMessage(error) });
+      handleError(error);
+    }
+  } finally {
+    if (activeReplayExport === job) {
+      activeReplayExport = null;
+      updateReplayControls();
+    }
+  }
+}
+
+async function exportReplay({ path, overwrite = false, max_edge = 1280 }) {
+  if (path !== undefined && (typeof path !== 'string' || !/\.webm$/i.test(path) || !await isAbsolute(path))) {
+    throw new Error('请提供 .webm 文件的绝对路径。');
+  }
+  if (!viewport) throw new Error('三维视图不可用。');
+  if (recording || playback || activeReplayExport) throw new Error('请等录制、回放或导出结束后再导出。');
+  if (!lastRecording) throw new Error('请先完成一段包含方块编辑的录制。');
+  if (typeof overwrite !== 'boolean') throw new Error('overwrite must be a boolean.');
+  if (!Number.isInteger(max_edge) || max_edge < 256 || max_edge > 1920) throw new Error('max_edge must be an integer between 256 and 1920.');
+
+  const take = lastRecording;
+  const capture = viewport.createReplayCapture(max_edge);
+  const exportId = crypto.randomUUID();
+  const frameCount = take.steps.length + 1;
+  const info = {
+    exportId, status: 'rendering', format: 'webm', stepCount: take.steps.length,
+    framesRendered: 0, frameCount, durationMs: frameCount * REPLAY_STEP_MS,
+    width: capture.canvas.width, height: capture.canvas.height,
+  };
+  const job = { info, controller: new AbortController() };
+  activeReplayExport = job;
+  replayExports.set(exportId, info);
+  updateReplayControls();
+  status('正在导出回放视频，可按 Esc 取消');
+  void runReplayExport(job, take, capture, path ?? null, overwrite);
+  return { ...info };
+}
+
+function getReplayExport({ export_id }) {
+  const info = replayExports.get(export_id);
+  if (!info) throw new Error('找不到该回放导出任务。');
+  return { ...info };
+}
+
+function recordSceneChange({ reset, changes, side }) {
+  if (reset) {
+    cancelReplayExport();
+    recording = lastRecording = null;
+    if (playback) stopPlayback();
+    else updateReplayControls();
+  } else if (recording && changes?.size) {
+    recording.steps.push({ changes, side });
+    updateReplayProgress();
+  }
+}
+
+async function projectAction(action) {
+  if (projectBusy) throw new Error('另一个项目文件操作正在进行。');
+  projectBusy = true;
+  try { return await action(); }
+  finally { projectBusy = false; }
+}
+
+function chooseUnsavedAction(operation, project) {
+  headerMenus.close();
+  byId('unsaved-message').textContent = `在${operation}前保存「${project.scene.name}」的修改？`;
+  byId('unsaved-format-field').hidden = Boolean(project.file?.format);
+  byId('unsaved-format').value = 'litematic';
+  unsavedDialog.returnValue = 'cancel';
+  unsavedDialog.showModal();
+  return new Promise(resolve => {
+    unsavedDialog.addEventListener('close', () => resolve(unsavedDialog.returnValue), { once: true });
+  });
+}
+
+async function confirmProjectClose(operation, project) {
+  if (!isProjectDirty(project)) return true;
+  const choice = await chooseUnsavedAction(operation, project);
+  if (choice !== 'save') return choice === 'discard';
+  const format = project.file?.format ? undefined : byId('unsaved-format').value;
+  if (!await saveCurrentProject(format, project)) return false;
+  if (isProjectDirty(project)) throw new Error('保存期间又有修改，请再保存一次。');
+  return true;
+}
+
+async function guardWindowClose() {
+  if (!desktop) {
+    window.addEventListener('beforeunload', event => {
+      if (!projectTabs.some(isProjectDirty)) return;
+      event.preventDefault();
+      event.returnValue = true;
+    });
+    return;
+  }
+  const appWindow = getCurrentWindow();
+  await appWindow.onCloseRequested(async event => {
+    event.preventDefault();
+    if (projectBusy) return;
+    try {
+      await projectAction(async () => {
+        const checked = new Map();
+        for (const project of projectTabs) {
+          if (!await confirmProjectClose('关闭窗口', project)) return;
+          checked.set(project, project.scene.revision);
+        }
+        if (projectTabs.some(project => checked.get(project) !== project.scene.revision)) {
+          throw new Error('确认关闭期间有新的修改，请重新关闭窗口。');
+        }
+        await appWindow.destroy();
+      });
+    } catch (error) { handleError(error); }
+  });
+}
+
+function projectInfo(project = activeProject) {
+  const { scene, file } = project;
+  return {
+    name: scene.name, minecraftVersion: minecraftVersionFor(scene.dataVersion),
+    dataVersion: scene.dataVersion, blockCount: scene.blocks.size,
+    path: file?.path ?? null, format: file?.format ?? null, dirty: isProjectDirty(project),
+  };
+}
+
+function createProjectTab(project, file = null, placeholder = false) {
+  const scene = new BuildScene(project, projectClipboard);
+  return { scene, file, placeholder, savedRevision: scene.revision };
+}
+
+function filePathKey(path) {
+  return /^(?:[a-z]:[\\/]|\\\\)/i.test(path) ? path.replaceAll('\\', '/').toLowerCase() : path;
+}
+
+function findOpenProject(path, projects = projectTabs) {
+  if (!path) return null;
+  const key = filePathKey(path);
+  return projects.find(project => project.file?.path && filePathKey(project.file.path) === key);
+}
+
+function updateProjectTab(project) {
+  const { name, path, dirty } = projectInfo(project);
+  const { select, label, dot, close } = project.controls;
+  const title = path ? fileInfo(path).filename : name;
+  label.textContent = title;
+  select.title = path ? `${name}\n${path}` : name;
+  dot.hidden = !dirty;
+  close.setAttribute('aria-label', `关闭 ${title}`);
+}
+
+function createProjectTabControls(project) {
+  const item = document.createElement('div');
+  item.className = 'project-tab';
+  const select = document.createElement('button');
+  select.className = 'project-tab-select';
+  select.addEventListener('click', () => {
+    if (!projectBusy) activateProject(project);
+  });
+  const label = document.createElement('span');
+  label.className = 'project-tab-name';
+  const dot = document.createElement('span');
+  dot.className = 'dirty-dot';
+  dot.title = '有未保存的修改';
+  select.append(icon('file-box'), label, dot);
+  const close = document.createElement('button');
+  close.className = 'icon-button small project-tab-close';
+  close.title = '关闭项目';
+  close.append(icon('x'));
+  close.addEventListener('click', () => closeProjectTab(project).catch(handleError));
+  item.append(select, close);
+  return { item, select, label, dot, close };
+}
+
+function renderProjectTabs() {
+  const tabs = byId('project-tabs');
+  const items = projectTabs.map(project => {
+    const { item, select, label, dot } = project.controls ??= createProjectTabControls(project);
+    if (project === activeProject) {
+      select.setAttribute('aria-current', 'page');
+      label.id = 'project-name';
+      dot.id = 'project-dirty';
+    } else {
+      select.removeAttribute('aria-current');
+      label.removeAttribute('id');
+      dot.removeAttribute('id');
+    }
+    updateProjectTab(project);
+    return item;
+  });
+  if (tabs.children.length !== items.length || items.some((item, i) => item !== tabs.children[i])) tabs.replaceChildren(...items);
+  activeProject.controls.item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function observeScene() {
+  unobserveScene?.();
+  unobserveScene = build.onChange(change => {
+    recordSceneChange(change);
+    updateScene(change);
+  });
+}
+
+function activateProject(project) {
+  if (project === activeProject) return;
+  cancelReplayExport('切换项目已取消回放导出');
+  stopPlayback();
+  activeProject.recording = recording;
+  activeProject.lastRecording = lastRecording;
+  activeProject = project;
+  hotbar?.switchProject(project);
+  build = project.scene;
+  recording = project.recording ?? null;
+  lastRecording = project.lastRecording ?? null;
+  viewport?.setBuild(build);
+  viewport?.frame();
+  observeScene();
+  brushPopover.hidePopover();
+  byId('project-dialog').close();
+  headerMenus.close();
+  firstCorner = null;
+  selectionBounds = undefined;
+  inspectedBlock = undefined;
+  renderProjectTabs();
+  updateScene();
+  updateReplayControls();
+  status(tools[tool]);
+}
+
+function replacePlaceholder() {
+  const { placeholder, scene, file } = activeProject;
+  return projectTabs.length === 1 && placeholder && !file && scene.lastRevision === 1;
+}
+
+function appendProject(project, replace = false) {
+  if (replace || replacePlaceholder()) projectTabs.splice(projectTabs.indexOf(activeProject), 1, project);
+  else projectTabs.push(project);
+  activateProject(project);
+}
+
+function closeProjectTab(project) {
+  return projectAction(async () => {
+    if (!await confirmProjectClose('关闭项目', project)) return;
+    const index = projectTabs.indexOf(project);
+    projectTabs.splice(index, 1);
+    if (project === activeProject) {
+      if (!projectTabs.length) projectTabs.push(createProjectTab(emptyProject(build.dataVersion), null, true));
+      activateProject(projectTabs[Math.min(index, projectTabs.length - 1)]);
+    } else renderProjectTabs();
+  });
+}
+
+function newProject(name, dataVersion = build.dataVersion, replace = false) {
+  const project = emptyProject(dataVersion);
+  if (name !== undefined) project.name = name;
+  appendProject(createProjectTab(project), replace);
+  status('已新建项目');
+  return projectInfo();
+}
+
+async function openProjectTabs(sources) {
+  const opened = new Set();
+  const added = [];
+  const failed = [];
+  for (const source of sources) {
+    const path = typeof source === 'string' ? source : null;
+    try {
+      const existing = findOpenProject(path) ?? findOpenProject(path, added);
+      if (existing) { opened.add(existing); continue; }
+      const file = await (path ? readStructureFile(path) : readBrowserStructureFile(source));
+      const project = createProjectTab(file.project, { path: file.path, format: file.format });
+      added.push(project);
+      opened.add(project);
+    } catch (error) {
+      failed.push({ file: path ?? source.name, error: errorMessage(error) });
+    }
+  }
+  if (opened.size) {
+    if (replacePlaceholder()) projectTabs.pop();
+    for (const project of added) projectTabs.push(project);
+    const first = opened.values().next().value;
+    if (first === activeProject) renderProjectTabs();
+    else activateProject(first);
+    status(`已打开 ${opened.size} 个项目${failed.length ? ` · ${failed.length} 个失败` : ''}`);
+  }
+  return { projects: [...opened].map(projectInfo), failed, active: projectInfo() };
+}
+
+function openEditorProjects(choose) {
+  return projectAction(async () => {
+    const result = await openProjectTabs(await choose());
+    if (result.failed.length) handleError(result.failed.map(({ file, error }) => `${fileInfo(file).filename} · ${error}`).join('\n'));
+    return result.projects.length;
+  });
+}
+
+function openMcpProject({ path, paths, discard_unsaved }) {
+  return projectAction(async () => {
+    if (paths !== undefined) {
+      if (path !== undefined || !Array.isArray(paths) || !paths.length || paths.length > 32 ||
+        paths.some(file => typeof file !== 'string' || !file.trim())) throw new Error('Provide 1–32 file paths in paths, or one path.');
+      return openProjectTabs(paths);
+    }
+    structureFileInfo(path);
+    if (discard_unsaved !== undefined && typeof discard_unsaved !== 'boolean') throw new Error('discard_unsaved must be a boolean.');
+    const existing = findOpenProject(path);
+    if (existing && (existing !== activeProject || !discard_unsaved)) {
+      activateProject(existing);
+      return projectInfo();
+    }
+    requireSavedProject(discard_unsaved);
+    const file = await readStructureFile(path);
+    requireSavedProject(discard_unsaved);
+    appendProject(createProjectTab(file.project, { path: file.path, format: file.format }), true);
+    status('已打开 .' + file.format + ' · ' + build.blocks.size.toLocaleString() + ' 个方块');
+    return projectInfo();
+  });
+}
+
+function requireUnusedSavePath(path, project) {
+  const owner = findOpenProject(path);
+  if (owner && owner !== project) throw new Error('目标文件已经在另一个项目标签中打开。');
+}
+
+async function writeProject(project, write) {
+  const revision = project.scene.revision;
+  const snapshot = project.scene.snapshot();
+  const saved = await write(snapshot);
+  if (!saved) return null;
+  const { path, format } = saved;
+  project.file = { path: desktop ? path : null, format };
+  hotbar?.persist(project);
+  project.savedRevision = revision;
+  if (project === activeProject) updateScene();
+  else updateProjectTab(project);
+  toast('已保存 .' + format);
+  return { ...saved, blockCount: snapshot.blocks.length };
+}
+
+async function saveCurrentProject(asFormat, project = activeProject) {
+  const format = asFormat ?? project.file?.format;
+  if (!format) {
+    if (!presentMacExport()) headerMenus.open(byId('export-menu-button'));
+    return null;
+  }
+  headerMenus.close();
+  const path = asFormat ? null : project.file.path;
+  return writeProject(project, snapshot => path
+    ? saveStructureFile(snapshot, path, format, true)
+    : saveStructureAs(snapshot, safeFilename(snapshot.name), format, target => requireUnusedSavePath(target, project)));
+}
+
+function saveProject(asFormat) {
+  return projectAction(() => saveCurrentProject(asFormat));
+}
+
+function saveMcpProject({ path, format, overwrite }) {
+  return projectAction(() => {
+    const { file } = activeProject;
+    const explicitFile = path === undefined ? null : structureFileInfo(path);
+    if (format !== undefined && !STRUCTURE_FORMATS.includes(format)) throw new Error(`Choose a format from ${STRUCTURE_FORMATS.join(', ')}.`);
+    if (overwrite !== undefined && typeof overwrite !== 'boolean') throw new Error('overwrite must be a boolean.');
+    const selectedFormat = format ?? explicitFile?.format ?? file?.format ?? 'litematic';
+    if (explicitFile && explicitFile.format !== selectedFormat) {
+      throw new Error('The file extension must match the selected structure format.');
+    }
+    const currentPath = file?.format === selectedFormat ? file.path : null;
+    const target = path ?? currentPath;
+    const replace = overwrite ?? (path === undefined && Boolean(target));
+    requireUnusedSavePath(target, activeProject);
+    return writeProject(activeProject, project => saveStructureFile(project, target, selectedFormat, replace));
+  });
+}
+
+function updateCatalog() {
+  const active = [...packs.values()].filter(pack => pack.data).map(pack => pack.data);
+  const version = [...packs.values()].findLast(pack => pack.kind === 'jar' && pack.data?.minecraftVersion)?.data.minecraftVersion ?? null;
+  if (version !== officialVersion) {
+    officialVersion = version;
+    officialLocales = [];
+    officialLanguages = new Map();
+  }
+  catalog = new BlockCatalog(active, locale, officialLanguages);
+  modelPreview.setCatalog();
+  hotbar?.render();
+  chooseBrush(brush && catalog.blocks.has(brush.name) ? brush : null, false, brushEntity);
+  renderSelectionState(build.selected, true);
+  updateBlockEntityOptions();
+  viewport?.setCatalog(catalog);
+  const selectedModId = modIdFilter.value;
+  renderModIds();
+  if (modIdFilter.value !== selectedModId) resetPalette();
+  else renderPalette(false);
+  renderLanguages();
+  void loadOfficialLanguage();
+}
+
+function renderModIds() {
+  const selected = modIdFilter.value;
+  const ids = catalog.namespaces;
+  modIdFilter.replaceChildren(new Option('全部模组', ''), ...ids.map(id => new Option(id, id)));
+  modIdFilter.value = ids.includes(selected) ? selected : '';
+  modIdFilter.disabled = !ids.length;
+}
+
+function renderLanguages() {
+  const input = byId('block-language');
+  const preferred = [DEFAULT_LOCALE, ENGLISH_LOCALE];
+  const others = [...new Set([...officialLocales, ...catalog.languages.keys(), locale])]
+    .filter(code => !preferred.includes(code))
+    .map(code => new Option(localeName(code), code))
+    .sort((a, b) => a.text.localeCompare(b.text));
+  input.replaceChildren(...preferred.map(code => new Option(localeName(code), code)), ...others);
+  input.value = locale;
+  input.toggleAttribute('aria-busy', languageRequests.has(`${officialVersion}/${locale}`));
+}
+
+function updateNames() {
+  catalog.setLocale(locale);
+  hotbar?.render();
+  renderSelectedBlock(inspectedSelection);
+  renderPalette(false);
+  renderLanguages();
+}
+
+async function loadOfficialLanguage() {
+  if (!desktop || !officialVersion) return;
+  const version = officialVersion;
+  const code = locale;
+  if (officialLanguages.has(code)) return;
+  const key = `${version}/${code}`;
+  if (languageRequests.has(key)) return;
+  const input = byId('block-language');
+  languageRequests.add(key);
+  input.setAttribute('aria-busy', 'true');
+  try {
+    const result = await minecraftTranslations(version, code);
+    if (version !== officialVersion) return;
+    if (result.locales.length) officialLocales = result.locales;
+    if (!result.unavailable) officialLanguages.set(code, new Map(Object.entries(result.labels)));
+    if (code === locale) updateNames();
+    else renderLanguages();
+  } catch (error) {
+    console.warn('Minecraft translations unavailable', error);
+  } finally {
+    languageRequests.delete(key);
+    input.toggleAttribute('aria-busy', languageRequests.has(`${officialVersion}/${locale}`));
+  }
+}
+
+const packMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const packSorter = Sortable.create(packList, {
+  draggable: '.pack-row',
+  handle: '.pack-handle',
+  dataIdAttr: 'data-pack-id',
+  direction: 'vertical',
+  // Use pointer dragging so Tauri's native file drop remains available.
+  forceFallback: true,
+  fallbackTolerance: 4,
+  ghostClass: 'pack-placeholder',
+  fallbackClass: 'pack-dragging',
+  animation: packMotion.matches ? 0 : 160,
+  easing: 'ease-out',
+  disabled: true,
+  onEnd({ item, oldDraggableIndex, newDraggableIndex }) {
+    if (!packBusy && oldDraggableIndex !== newDraggableIndex) {
+      void savePackOrder(packSorter.toArray(), item.dataset.packId);
+    }
+  },
+});
+packMotion.addEventListener('change', ({ matches }) => packSorter.option('animation', matches ? 0 : 160));
+
+function updatePackControls() {
+  const canSort = desktop && !packBusy && packs.size > 1;
+  packSorter.option('disabled', !canSort);
+  for (const button of packImportButtons) button.disabled = packBusy || !desktop;
+  for (const button of packList.querySelectorAll('.pack-reload, .pack-remove')) button.disabled = packBusy;
+  for (const button of packList.querySelectorAll('.pack-handle')) button.disabled = !canSort;
+}
+
+function renderPacks() {
+  packList.replaceChildren();
+  const listed = [...packs.values()];
+  const active = listed.filter(pack => pack.data).length;
+  const failed = listed.filter(pack => pack.error).length;
+  byId('pack-summary').textContent = failed
+    ? `${active} 个已加载 · ${failed} 个失败`
+    : active ? `${active} 个全局资源包` : '尚未加载资源包';
+  byId('pack-manager').lastChild.textContent = packs.size ? '管理' : '导入';
+  if (!packs.size) {
+    const message = document.createElement('p');
+    message.className = 'palette-message';
+    message.textContent = packBusy ? '正在读取资源包…' : desktop ? '尚未导入资源包' : '请在桌面应用中导入资源包';
+    packList.append(message);
+  }
+  for (const pack of listed.reverse()) {
+    const row = document.createElement('div');
+    row.className = 'pack-row';
+    row.dataset.packId = pack.id;
+    const handle = document.createElement('button');
+    handle.className = 'icon-button small pack-handle';
+    handle.title = '拖动排序，也可使用方向键';
+    handle.setAttribute('aria-label', `调整 ${pack.name} 的顺序`);
+    handle.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown');
+    handle.append(icon('grip-vertical'));
+    handle.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault();
+      if (packBusy || Sortable.active) return;
+      const ids = packSorter.toArray();
+      const from = ids.indexOf(pack.id);
+      const to = from + (event.key === 'ArrowUp' ? -1 : 1);
+      if (to < 0 || to >= ids.length) return;
+      ids.splice(from, 1);
+      ids.splice(to, 0, pack.id);
+      packSorter.sort(ids, true);
+      void savePackOrder(ids, pack.id);
+    });
+    const text = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = pack.name;
+    name.title = pack.name;
+    const detail = document.createElement('span');
+    const kind = pack.kind === 'folder' ? '文件夹' : pack.kind.toUpperCase();
+    const summary = [];
+    if (pack.data?.states.size) summary.push(`${pack.data.states.size.toLocaleString()} 个方块定义`);
+    if (pack.data?.languages.size) {
+      summary.push(`${pack.data.languages.size.toLocaleString()} 种语言`);
+      detail.title = [...pack.data.languages.keys()].map(localeName).join('、');
+    }
+    detail.textContent = pack.error ? `加载失败 · ${pack.error}` : pack.data ? [kind, ...summary].join(' · ') : '正在加载…';
+    if (pack.error) {
+      detail.className = 'pack-load-error';
+      if (pack.data) detail.append('（仍使用上次加载的资源）');
+    }
+    text.append(name, detail);
+    if (pack.path) {
+      const source = document.createElement('span');
+      source.className = 'pack-source';
+      source.textContent = source.title = pack.path;
+      text.append(source);
+    }
+    const reload = document.createElement('button');
+    reload.type = 'button';
+    reload.className = 'icon-button small pack-reload';
+    reload.title = '重新加载资源包';
+    reload.setAttribute('aria-label', `重新加载 ${pack.name}`);
+    reload.append(icon('refresh-cw'));
+    reload.addEventListener('click', () => reloadPack(pack.id));
+    const remove = document.createElement('button');
+    remove.className = 'icon-button small danger pack-remove';
+    remove.title = '从资源包列表移除';
+    remove.setAttribute('aria-label', `移除 ${pack.name}`);
+    remove.append(icon('trash-2', 'minus.circle'));
+    remove.addEventListener('click', () => packAction(async () => {
+      await packsOnDisk.remove(pack.id);
+      packs.delete(pack.id);
+      updateCatalog();
+      status(`已移除 ${pack.name}`);
+    }));
+    row.append(handle, text, reload, remove);
+    packList.append(row);
+  }
+  updatePackControls();
+}
+
+for (const panel of packProgressPanels) panel.append(byId('pack-progress-template').content.cloneNode(true));
+
+function showPackProgress(progress) {
+  for (const panel of packProgressPanels) {
+    panel.hidden = !progress;
+    if (!progress) continue;
+    const { total, completed = 0, name, stage, processed, files } = progress;
+    panel.querySelector('[data-progress-count]').textContent = total ? completed + ' / ' + total : '';
+    const label = panel.querySelector('[data-progress-name]');
+    label.textContent = name || '当前资源包';
+    label.title = label.textContent;
+    panel.querySelector('[data-progress-stage]').textContent = files ? stage + ' ' + processed + ' / ' + files : stage;
+    const totalBar = panel.querySelector('[data-progress-total]');
+    const packBar = panel.querySelector('[data-progress-pack]');
+    if (total) {
+      totalBar.max = total;
+      totalBar.value = Math.min(total, completed + (files ? processed / files : 0));
+    } else totalBar.removeAttribute('value');
+    if (files) {
+      packBar.max = files;
+      packBar.value = processed;
+    } else packBar.removeAttribute('value');
+  }
+}
+
+async function loadPack(pack, total, completed) {
+  const progress = { total, completed, name: pack.name };
+  showPackProgress({ ...progress, stage: '读取文件' });
+  try {
+    pack.data = await loadArchive(await packsOnDisk.read(pack.id), ({ stage, processed, total: files }) => {
+      showPackProgress({ ...progress, stage: stage === 'unpack' ? '解压资源' : '索引文件', processed, files });
+    });
+    delete pack.error;
+  } catch (error) {
+    pack.error = errorMessage(error);
+  }
+}
+
+function packAction(action, { refreshList = renderPacks, propagateError = false } = {}) {
+  const pending = packQueue.then(() => runPackAction(action, refreshList, propagateError));
+  packQueue = pending.catch(error => {
+    if (!propagateError) handleError(error);
+  });
+  return pending;
+}
+
+async function runPackAction(action, refreshList, propagateError) {
+  packBusy = true;
+  const message = byId('pack-error');
+  message.hidden = true;
+  updatePackControls();
+  try { return await action(); }
+  catch (error) {
+    if (propagateError) throw error;
+    message.textContent = errorMessage(error);
+    message.hidden = false;
+    if (!byId('pack-dialog').open) handleError(error);
+  } finally {
+    packBusy = false;
+    showPackProgress(null);
+    refreshList();
+  }
+}
+
+function reloadPack(id) {
+  return packAction(async () => {
+    const pack = packs.get(id);
+    if (!pack) return;
+    await loadPack(pack, 1, 0);
+    if (pack.error) {
+      status(`重新加载 ${pack.name} 失败`);
+      return;
+    }
+    showPackProgress({ total: 1, completed: 1, name: pack.name, stage: '更新方块库' });
+    updateCatalog();
+    status(`已重新加载 ${pack.name}`);
+  }, { refreshList: () => {
+    renderPacks();
+    if (byId('pack-dialog').open) {
+      packList.querySelector(`[data-pack-id="${CSS.escape(id)}"] .pack-reload`)?.focus({ preventScroll: true });
+    }
+  } });
+}
+
+function savePackOrder(displayOrder, movedId) {
+  return packAction(async () => {
+    if (displayOrder.length !== packs.size || displayOrder.some(id => !packs.has(id))) return;
+    const ids = [...displayOrder].reverse();
+    await packsOnDisk.setOrder(ids);
+    packs = new Map(ids.map(id => [id, packs.get(id)]));
+    updateCatalog();
+    status(`已调整 ${packs.get(movedId).name} 的加载顺序`);
+  }, { refreshList: () => {
+    const savedOrder = [...packs.keys()].reverse();
+    if (packSorter.toArray().some((id, index) => id !== savedOrder[index])) {
+      packSorter.sort(savedOrder, true);
+    }
+    updatePackControls();
+    if (byId('pack-dialog').open) {
+      packList.querySelector(`[data-pack-id="${CSS.escape(movedId)}"] .pack-handle`)?.focus({ preventScroll: true });
+    }
+  } });
+}
+
+async function importPack(path, total, completed, name) {
+  showPackProgress({ total, completed, name, stage: '添加资源包' });
+  const pack = await packsOnDisk.import(path);
+  packs.set(pack.id, pack);
+  await loadPack(pack, total, completed);
+  if (pack.error) throw new Error(pack.error);
+  return pack;
+}
+
+async function importPacks(paths) {
+  if (!paths.length) return [];
+  const failures = [];
+  const total = paths.length;
+  const imported = [];
+  const previousPackCount = packs.size;
+  for (const [completed, path] of paths.entries()) {
+    const { filename } = fileInfo(path);
+    try {
+      imported.push(await importPack(path, total, completed, filename));
+    } catch (error) {
+      failures.push(`${filename} · ${errorMessage(error)}`);
+    }
+  }
+  if (packs.size !== previousPackCount) {
+    showPackProgress({ total, completed: total, stage: '更新方块库' });
+    try {
+      await packsOnDisk.setOrder([...packs.keys()]);
+    } catch (error) {
+      failures.push('保存资源包顺序失败。' + errorMessage(error));
+    }
+    if (imported.length) updateCatalog();
+  }
+  status(`已加载 ${imported.length} / ${total} 个资源包`);
+  if (failures.length) throw new Error(failures.join('\n'));
+  return imported;
+}
+
+function requireMcpPackImport() {
+  if (mcpAccess !== 'read_write' || !allowMcpPackImport) {
+    throw new Error('Resource pack import is disabled. Enable it in the editor’s MCP settings.');
+  }
+}
+
+function importMcpResourcePack({ path }) {
+  requireMcpPackImport();
+  if (typeof path !== 'string' || !path.trim() || path.includes('\0')) {
+    throw new Error('Provide an absolute resource pack path.');
+  }
+  return packAction(async () => {
+    requireMcpPackImport();
+    showPackProgress({ total: 1, name: fileInfo(path).filename, stage: '读取文件' });
+    const source = await mcpResourcePackSource(path);
+    requireMcpPackImport();
+    const [{ id, name, kind, data }] = await importPacks([source]);
+    return { id, name, kind, blockStateCount: data.states.size };
+  }, { propagateError: true });
+}
+
+async function loadPacks() {
+  if (!desktop) return;
+  await packAction(async () => {
+    showPackProgress({ stage: '查找资源包' });
+    for (const pack of await packsOnDisk.list()) packs.set(pack.id, pack);
+    renderPacks();
+    let completed = 0;
+    for (const pack of packs.values()) {
+      await loadPack(pack, packs.size, completed++);
+    }
+    if (packs.size) showPackProgress({ total: packs.size, completed, stage: '更新方块库' });
+    updateCatalog();
+    const failed = [...packs.values()].filter(pack => pack.error).length;
+    if (failed) status(`${failed} 个资源包未能加载`);
+  });
+}
+
+function projectSettings() {
+  byId('edit-name').value = build.name;
+  const versions = byId('edit-minecraft-version');
+  const currentVersion = minecraftVersionFor(build.dataVersion);
+  const currentValue = currentVersion ?? String(build.dataVersion);
+  const options = MINECRAFT_RELEASES.map(([version]) => new Option(version, version));
+  if (!currentVersion) options.unshift(new Option('保留原版本', currentValue));
+  versions.replaceChildren(...options);
+  versions.value = currentValue;
+  byId('project-dialog').showModal();
+}
+
+async function openDroppedFiles(files) {
+  const archives = [];
+  const structures = [];
+  const unsupported = [];
+  for (const file of files) {
+    const { filename, extension } = fileInfo(desktop ? file : file.name);
+    if (STRUCTURE_FORMATS.includes(extension)) structures.push(file);
+    else if (desktop && PACK_ARCHIVE_FORMATS.includes(extension)) archives.push(file);
+    else unsupported.push(filename);
+  }
+  if (archives.length) await packAction(() => importPacks(archives));
+  if (structures.length && await openEditorProjects(() => structures)) {
+    byId('pack-dialog').close();
+    byId('project-dialog').close();
+  }
+  if (unsupported.length) {
+    const formats = desktop ? '支持 ZIP、JAR、NBT、Litematic 和 MCStructure。' : '桌面应用可打开 MCStructure 和导入资源包。';
+    handleError(new Error(`无法处理 ${unsupported.join('、')}。${formats}`));
+  }
+}
+
+async function registerFileDrop() {
+  const hint = byId('file-drop-hint');
+  const formats = STRUCTURE_FORMATS.map(format => '.' + format).join(' / ');
+  byId('file-drop-formats').textContent = desktop ? '.zip / .jar · ' + formats : formats;
+  let queue = Promise.resolve();
+  const drop = files => {
+    hint.hidePopover();
+    if (files.length) queue = queue.then(() => openDroppedFiles(files)).catch(handleError);
+  };
+  if (desktop) {
+    await getCurrentWindow().onDragDropEvent(({ payload }) => {
+      if (payload.type === 'enter') hint.showPopover();
+      if (payload.type === 'leave') hint.hidePopover();
+      if (payload.type === 'drop') drop(payload.paths);
+    });
+    return;
+  }
+  window.addEventListener('dragover', event => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    hint.showPopover();
+  });
+  window.addEventListener('dragleave', event => {
+    if (!event.relatedTarget) hint.hidePopover();
+  });
+  window.addEventListener('drop', event => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    drop([...event.dataTransfer.files]);
+  });
+}
+
+byId('tools').addEventListener('click', event => {
+  const button = event.target.closest('[data-tool]');
+  if (button) toggleTool(button.dataset.tool);
+});
+byId('palette-filters').addEventListener('click', event => {
+  const button = event.target.closest('[data-category]');
+  if (!button) return;
+  category = button.dataset.category;
+  for (const filter of byId('palette-filters').children) filter.setAttribute('aria-pressed', String(filter === button));
+  resetPalette();
+});
+paletteSearch.addEventListener('input', resetPalette);
+paletteHighlight.addEventListener('change', updateSearchHighlight);
+paletteFavorites.addEventListener('click', () => {
+  favoritesOnly = !favoritesOnly;
+  paletteFavorites.setAttribute('aria-pressed', String(favoritesOnly));
+  resetPalette();
+});
+modIdFilter.addEventListener('change', resetPalette);
+byId('block-language').addEventListener('change', event => {
+  locale = event.target.value;
+  localStorage.setItem(LOCALE_KEY, locale);
+  updateNames();
+  void loadOfficialLanguage();
+});
+palette.addEventListener('click', event => {
+  const favorite = event.target.closest('.tile-favorite');
+  if (favorite) {
+    const block = catalog.blocks.get(favorite.previousElementSibling.dataset.block);
+    const updated = new Set(favoriteBlocks);
+    if (!updated.delete(block.name)) updated.add(block.name);
+    try {
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify([...updated]));
+    } catch (error) {
+      handleError(new Error('无法保存方块收藏。' + errorMessage(error)));
+      return;
+    }
+    favoriteBlocks = updated;
+    if (!favoritesOnly) {
+      updateFavoriteButton(favorite, block);
+      return;
+    }
+    const focused = document.activeElement === favorite;
+    renderPalette(false);
+    if (focused && !favorite.isConnected) paletteFavorites.focus({ preventScroll: true });
+    return;
+  }
+  const tile = event.target.closest('[data-block]');
+  if (!tile) return;
+  const block = catalog.blocks.get(tile.dataset.block);
+  if (hotbar?.addFromPalette(brush?.name === block.name ? {state:brush,entity:brushEntity} : {state:block.state})) return;
+  const alreadyChosen = brush?.name === block.name && brushTools.has(tool);
+  if (!alreadyChosen) chooseBrush(brush?.name === block.name ? brush : block.state, true, brush?.name === block.name ? brushEntity : undefined);
+  if (macEditor && !alreadyChosen) return;
+  if (brushPopoverTile === tile) brushPopover.hidePopover();
+  else showBrushPopover(tile, block, event.detail === 0);
+});
+brushPopover.addEventListener('beforetoggle', event => {
+  if (event.newState !== 'closed') return;
+  brushPopoverTile?.setAttribute('aria-expanded', 'false');
+  brushPopoverTile = undefined;
+});
+byId('close-brush-popover').addEventListener('click', () => brushPopover.hidePopover());
+paletteScroll.addEventListener('scroll', positionBrushPopover);
+window.addEventListener('resize', positionBrushPopover);
+
+for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => button.closest('dialog').close());
+for (const button of presetButtons) button.addEventListener('click', () => {
+  const preset = button.dataset.preset;
+  viewport?.rotateToPreset(preset);
+  focusPreset = preset;
+});
+for (const button of projectionButtons) button.addEventListener('click', () => setProjection(button.dataset.projection));
+for (const [view, endpoint] of compassEndpoints) endpoint.addEventListener('click', () => frame(view, viewport?.projection));
+for (const button of document.querySelectorAll('[data-rotation]')) button.addEventListener('click', () => {
+  try { build.transform({ rotation: Number(button.dataset.rotation) }); }
+  catch (error) { handleError(error); }
+});
+byId('work-layer').addEventListener('change', event => {
+  const input = event.target;
+  if (!input.checkValidity() || !Number.isInteger(input.valueAsNumber)) {
+    input.value = viewport?.layer ?? 0;
+    handleError(new Error('工作层需要整数 Y 坐标。'));
+    return;
+  }
+  viewport?.setLayer(input.valueAsNumber);
+});
+byId('transform').addEventListener('submit', event => {
+  event.preventDefault();
+  try { build.transform({ origin: originFields.map(input => input.valueAsNumber), size: sizeFields.map(input => input.valueAsNumber) }); }
+  catch (error) { handleError(error); }
+});
+byId('project-form').addEventListener('submit', event => {
+  event.preventDefault();
+  try {
+    const version = byId('edit-minecraft-version').value;
+    build.setMetadata(byId('edit-name').value, dataVersionFor(version) ?? Number(version));
+    byId('project-dialog').close();
+  } catch (error) { handleError(error); }
+});
+
+onClick('project-new', () => projectAction(() => newProject()));
+onClick('project-open', () => openEditorProjects(chooseStructureFiles));
+onClick('project-save', () => saveProject());
+onClick('project-close', () => closeProjectTab(activeProject));
+onClick('project-settings', projectSettings);
+onClick('scene-settings', projectSettings);
+onClick('search-blocks', () => {
+  if (document.documentElement.classList.contains('mac-studio')) document.documentElement.classList.remove('hide-library');
+  paletteSearch.focus();
+});
+for (const button of byId('export-menu').querySelectorAll('[data-format]')) button.addEventListener('click', () => {
+  saveProject(button.dataset.format).catch(handleError);
+});
+document.addEventListener('click', event => {
+  if (brushPopoverTile && !brushPopover.contains(event.target) && !brushPopoverTile.contains(event.target)) {
+    brushPopover.hidePopover();
+  }
+});
+onClick('undo', () => applyHistory('undo'));
+onClick('redo', () => applyHistory('redo'));
+onClick('record-edits', () => recording ? stopRecording() : startRecording());
+onClick('replay-edits', togglePlayback);
+onClick('copy-selection', copySelection);
+onClick('grid-toggle', event => event.currentTarget.setAttribute('aria-pressed', String(viewport?.toggleGrid() ?? false)));
+onClick('frame', () => frame());
+onClick('export-image', saveViewportImage);
+onClick('select-all', () => { toggleTool('select'); build.select(build.blocks.keys()); });
+onClick('delete-selection', () => { if (build.removeSelection()) status('已删除选区'); });
+onClick('pack-manager', () => { renderPacks(); byId('pack-dialog').showModal(); });
+for (const button of packImportButtons) {
+  button.addEventListener('click', () => packAction(async () => {
+    await importPacks(await packsOnDisk.choose(button.dataset.packType));
+  }));
+}
+onClick('help', () => byId('help-dialog').showModal());
+
+function renderMcp(resetPort = false) {
+  const online = Boolean(mcp.url && !mcp.error);
+  const element = byId('mcp-status');
+  element.classList.toggle('online', online && mcpAccess !== 'disabled');
+  element.classList.toggle('offline', Boolean(mcp.error));
+  const description = mcp.error || (online ? 'MCP 服务正在监听本机连接。' : '正在启动 MCP 服务…');
+  element.title = description;
+  byId('mcp-dialog-status').textContent = description;
+  byId('mcp-address').value = mcp.url;
+  byId('copy-mcp').disabled = !online;
+  const port = byId('mcp-port');
+  byId('mcp-port-form').hidden = !desktop;
+  if (resetPort) port.value = mcp.port ?? '';
+  port.disabled = byId('mcp-apply-port').disabled = !mcp.port || mcpSettingsBusy;
+  const access = byId('mcp-access');
+  access.value = mcpAccess;
+  access.disabled = !mcp.url || mcpSettingsBusy;
+  byId('mcp-access-note').textContent = mcpAccessNotes[mcpAccess];
+  const permission = byId('mcp-allow-pack-import');
+  permission.checked = allowMcpPackImport;
+  permission.disabled = !online || mcpAccess !== 'read_write' || mcpSettingsBusy;
+}
+
+function receiveMcpStatus(current) {
+  mcp = current;
+  mcpAccess = current.access ?? mcpAccess;
+  allowMcpPackImport = current.allowPackImport ?? allowMcpPackImport;
+}
+
+async function applyMcpSettings(update) {
+  if (mcpSettingsBusy) return;
+  const feedback = byId('mcp-settings-result');
+  const previousPort = mcp.port;
+  mcpSettingsBusy = true;
+  feedback.hidden = true;
+  renderMcp();
+  try {
+    if (desktop) receiveMcpStatus(await configureMcp(update));
+    else {
+      if (update.access !== undefined) {
+        localStorage.setItem(MCP_ACCESS_KEY, update.access);
+        mcpAccess = update.access;
+      }
+      allowMcpPackImport = mcpAccess === 'read_write' && (update.allowPackImport ?? allowMcpPackImport);
+    }
+    if (update.port !== undefined) {
+      byId('mcp-port').value = mcp.port;
+      feedback.textContent = previousPort === mcp.port ? '端口已应用。' : '端口已切换，请用新地址重新连接 MCP 客户端。';
+      feedback.classList.remove('error');
+      feedback.hidden = false;
+    }
+  } catch (error) {
+    feedback.textContent = errorMessage(error);
+    feedback.classList.add('error');
+    feedback.hidden = false;
+  } finally {
+    mcpSettingsBusy = false;
+    renderMcp();
+  }
+}
+
+byId('mcp-port-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (event.isTrusted) void applyMcpSettings({ port: byId('mcp-port').valueAsNumber });
+});
+byId('mcp-access').addEventListener('change', event => {
+  if (event.isTrusted) void applyMcpSettings({ access: event.target.value });
+  else renderMcp();
+});
+byId('mcp-allow-pack-import').addEventListener('change', event => {
+  if (event.isTrusted) void applyMcpSettings({ allowPackImport: event.target.checked });
+  else renderMcp();
+});
+
+onClick('mcp-status', () => {
+  byId('mcp-settings-result').hidden = true;
+  renderMcp(true);
+  byId('mcp-dialog').showModal();
+});
+onClick('copy-mcp', async () => {
+  const input = byId('mcp-address');
+  input.select();
+  if (!document.execCommand('copy')) await navigator.clipboard.writeText(mcp.url);
+  byId('mcp-dialog-status').textContent = '已复制连接地址。';
+});
+
+const menuShortcuts = {
+  n: 'project-new', o: 'project-open', s: 'project-save', w: 'project-close', ',': 'project-settings',
+  'shift+e': 'export-menu-button', 'shift+s': 'export-menu-button', 'shift+m': 'mcp-status', 'shift+p': 'pack-manager',
+};
+const clipboardShortcuts = { c: 'copy-selection', v: 'paste-selection' };
+
+document.addEventListener('keydown', event => {
+  if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
+  const editing = event.target.isContentEditable || event.target.matches?.('input, select, textarea');
+  const key = event.key.toLowerCase();
+  if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+    const chord = event.shiftKey ? 'shift+' + key : key;
+    if (Object.hasOwn(menuShortcuts, chord)) {
+      const command = menuShortcuts[chord];
+      event.preventDefault();
+      if (!event.repeat) {
+        if (command === 'export-menu-button' && presentMacExport()) return;
+        if (command !== 'export-menu-button') headerMenus.close(true);
+        byId(command).click();
+      }
+      return;
+    }
+    if (replayViewLocked()) return;
+    if (!editing && Object.hasOwn(clipboardShortcuts, chord)) {
+      const button = byId(clipboardShortcuts[chord]);
+      if (button.disabled || (chord === 'c' && window.getSelection()?.isCollapsed === false)) return;
+      event.preventDefault();
+      headerMenus.close(true);
+      if (!event.repeat) button.click();
+    } else if ((!editing || event.target.matches?.('#selection-state-fields select')) && ['z', 'shift+z', 'y'].includes(chord)) {
+      event.preventDefault();
+      headerMenus.close(true);
+      applyHistory(chord === 'z' ? 'undo' : 'redo');
+    } else if (!editing && chord === 'a') {
+      event.preventDefault();
+      headerMenus.close(true);
+      byId('select-all').click();
+    }
+    return;
+  }
+  if (key === 'f1' && !event.altKey) {
+    event.preventDefault();
+    headerMenus.close(true);
+    if (!event.repeat) byId('help').click();
+    return;
+  }
+  if (key === 'escape' && !event.altKey && !event.repeat) {
+    if (hotbar?.cancelAdding()) { event.preventDefault(); return; }
+    if (headerMenus.close(true)) {
+      event.preventDefault();
+    } else if (replayViewLocked()) {
+      event.preventDefault();
+      togglePlayback();
+    } else if (brushPopover.matches(':popover-open')) {
+      event.preventDefault();
+      brushPopover.hidePopover();
+    } else if (tool === 'paste') {
+      toggleTool('select');
+    } else if (!editing) {
+      firstCorner = null;
+      build.select([]);
+      status(tools[tool]);
+    }
+    return;
+  }
+  if (replayViewLocked() || editing || event.altKey) return;
+  if (hotbar && !event.shiftKey && /^[1-9]$/.test(key) && !document.querySelector(':popover-open')) {
+    event.preventDefault();
+    if (!event.repeat) hotbar.pick(Number(key)-1);
+    return;
+  }
+  const shortcut = { v: 'select', p: 'place', r: 'replace', e: 'erase', b: 'box', g: 'fill', i: 'pick' };
+  if (Object.hasOwn(shortcut, key) || ['f', 'delete', '/'].includes(key)) headerMenus.close(true);
+  if (shortcut[key]) toggleTool(shortcut[key]);
+  if (key === 'f') frame();
+  if (key === 'delete') build.removeSelection();
+  if (key === '/') { event.preventDefault(); byId('search-blocks').click(); }
+});
+
+let compassOrientation;
+try {
+  viewport = new Viewport(byId('viewport'), build, catalog, {
+    click: clickScene,
+    hover,
+    orientation: quaternion => {
+      if (compassOrientation?.equals(quaternion)) return;
+      compassOrientation = quaternion.clone();
+      drawCompass(compass, quaternion, compassEndpoints);
+    },
+  });
+} catch (error) {
+  byId('view-error').textContent = `无法启动 WebGL 2。${errorMessage(error)}`;
+  byId('view-error').hidden = false;
+  paletteHighlight.disabled = true;
+  for (const button of [...projectionButtons, ...presetButtons, ...compassEndpoints.values()]) button.disabled = true;
+  console.error(error);
+}
+observeScene();
+renderProjectTabs();
+updateReplayControls();
+updateScene();
+renderPalette();
+renderLanguages();
+renderPacks();
+renderMcp();
+
+if (macEditor) {
+  hotbar = createHotbar({
+    blockFor: name => catalog.blocks.get(name),
+    currentBrush: () => brush && {state:brush, entity:brushEntity},
+    choose: ({state,entity}) => chooseBrush(state,true,entity),
+    thumbnail:blockThumbnail, locked:replayViewLocked, status, onError:handleError,
+  });
+  hotbar.switchProject(activeProject);
+  attachMacWorkspace(() => brush ? '当前方块 · ' + catalog.label(brush.name) : '', Object.values(macSymbols))
+    .catch(error => {
+      document.documentElement.classList.remove('mac-studio', 'studio-starting');
+      handleError(error);
+    });
+}
+
+await guardWindowClose().catch(handleError);
+const restoringPacks = loadPacks();
+await registerFileDrop().catch(handleError);
+await restoringPacks;
+if (desktop) {
+  try {
+    const editor = {
+      projectInfo,
+      openProjects: () => projectTabs.map(project => ({ ...projectInfo(project), active: project === activeProject })),
+      access: () => mcpAccess,
+      importResourcePack: importMcpResourcePack,
+      applyHistory,
+      copySelection,
+      startRecording,
+      stopRecording,
+      exportReplay,
+      getReplayExport,
+      newProject: ({ name, minecraft_version, data_version, discard_unsaved }) => projectAction(() => {
+        requireSavedProject(discard_unsaved);
+        const dataVersion = minecraft_version === undefined ? data_version : dataVersionFor(minecraft_version);
+        if (minecraft_version !== undefined && dataVersion === undefined) {
+          throw new Error('Choose a supported Minecraft Java release, e.g. 1.21.1.');
+        }
+        return newProject(name, dataVersion, true);
+      }),
+      openProject: openMcpProject,
+      saveProject: saveMcpProject,
+      cameraInfo: () => viewport?.cameraInfo() ?? null,
+      setCamera: (position, target, projection) => {
+        if (!viewport) throw new Error('The viewport is unavailable.');
+        viewport.setCamera(position, target, projection);
+        focusPreset = DEFAULT_CAMERA_PRESET;
+        updateProjectionButtons();
+      },
+      setProjection: projection => {
+        if (!viewport) throw new Error('The viewport is unavailable.');
+        setProjection(projection);
+      },
+      frame: (preset, projection) => {
+        if (!viewport) throw new Error('The viewport is unavailable.');
+        frame(preset, projection);
+      },
+      capture: (width, options) => {
+        if (!viewport) throw new Error('The viewport is unavailable.');
+        return viewport.capture(width, options);
+      },
+      renderBlockStates: (states, followCamera) => {
+        if (!viewport) throw new Error('The viewport is unavailable.');
+        return modelPreview.renderBlockStates(catalog, states, viewport.blockPreviewCamera(followCamera));
+      },
+      packs: () => [...packs.values()].map(({ id, name, kind, data }) => ({ id, name, kind, loaded: Boolean(data) })),
+      catalog: () => catalog,
+      status,
+    };
+    receiveMcpStatus(await connectMcp(editorMcp(() => build, editor)));
+    if (mcp.error) mcp.error = `MCP 启动失败。${mcp.error}`;
+  } catch (error) { mcp = { url: '', error: errorMessage(error) }; }
+  renderMcp(true);
+}
