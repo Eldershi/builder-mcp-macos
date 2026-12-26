@@ -541,9 +541,9 @@ private struct CanvasPointer {
         studio.lighting.setPreparing(true)
         preparation = Task { [weak self] in
             let task = Task.detached(priority: .userInitiated) {
-                guard let device = MTLCreateSystemDefaultDevice(), let profile = MetalProfile.bundled,
-                      let directory = MetalProfile.directory else { throw MetalPreviewError.unavailable }
-                return try MetalRenderer(device: device, profile: profile, directory: directory)
+                guard let device = MTLCreateSystemDefaultDevice() else { throw MetalPreviewError.unavailable }
+                return try MetalRenderer(device: device, profile: .active,
+                                         directory: MetalProfile.directory ?? Bundle.main.bundleURL)
             }
             do {
                 let renderer = try await task.value

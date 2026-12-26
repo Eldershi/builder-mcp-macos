@@ -33,7 +33,8 @@ func referenceCoverage(side: Int, halfWidth: Double, c: Double, s: Double) -> [D
 
 func checkEdges(_ folder: URL) throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw MetalPreviewError.unavailable }
-    let profile = try JSONDecoder().decode(MetalProfile.self, from: Data(contentsOf: folder.appendingPathComponent("manifest.json")))
+    let profile: MetalProfile = try CommandLine.arguments.count == 1 ? .builtin
+        : JSONDecoder().decode(MetalProfile.self, from: Data(contentsOf: folder.appendingPathComponent("manifest.json")))
     let renderer = try MetalRenderer(device: device, profile: profile, directory: folder)
     let shape = ModelShape(points:[0,0,0, 0,0,1, 1,0,1, 1,0,0],
                            colors:Array(repeating: [1,0.85,0.65], count:4).flatMap { $0 },
@@ -52,8 +53,7 @@ func checkEdges(_ folder: URL) throws {
     let expectedArea = projectedSide * projectedSide
     var count = 0, minEdges = Int.max, maxEdges = 0
     var maxError = 0.0, maxMix = 0, maxOverflow = 0
-    let styles = MetalLook.load(from:folder)
-    precondition(styles.count == 21)
+    let styles = profile.isBuiltin ? [.studio, .bsl] : MetalLook.load(from: folder) + [.studio]
     for degrees: Float in [5,13,27,39,45,77] {
         let theta = degrees * .pi/180, c = cos(theta), s = sin(theta)
         let reference = referenceCoverage(side:side,halfWidth:projectedSide/2,c:Double(c),s:Double(s))
@@ -118,4 +118,4 @@ func checkEdges(_ folder: URL) throws {
           "max blend mismatch",maxMix,"premultiplied overflow",maxOverflow)
 }
 
-try checkEdges(URL(fileURLWithPath: CommandLine.arguments[1], isDirectory:true))
+try checkEdges(URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "no-shader-resources", isDirectory:true))

@@ -10,12 +10,28 @@ extension MetalFrame {
         }
         result.append(SIMD4(shadowView.rowsZ, timeAngle))
         result.append([Float(style.id), exposure, shadows ? 1 : 0, adjustments.weather])
-        if let rows = style.colors {
-            for row in rows { result.append(SIMD4(row[0],row[1],row[2],row[3])) }
-        } else {
-            result += Array(repeating: .zero, count: 10)
+        for row in style.colors ?? MetalLook.studio.colors! {
+            result.append(SIMD4(row[0], row[1], row[2], row[3]))
         }
+        var minimum = SIMD4<Float>(repeating: 0.024)
+        if style.id == 3 {
+            let light = adjustments.bsl
+            let strength = (light["MINLIGHT_I"] ?? 0.5) * (0.096 / 255)
+            minimum = SIMD4(light["MINLIGHT_R"] ?? 128, light["MINLIGHT_G"] ?? 128,
+                            light["MINLIGHT_B"] ?? 128, 0) * strength
+        }
+        result.append(minimum)
         return result
+    }
+
+    var finishParameters: [SIMD4<Float>] {
+        let base = style.colors?[9][1] ?? (style.id == 21 ? 0 : Float(0.08))
+        let values = style.id == 3 ? adjustments.bsl : [:]
+        let settings: SIMD4<Float> = [base * adjustments.bloom, values["BLOOM_RADIUS"] ?? 2,
+                                      values["VIBRANCE"] ?? 1, values["VIGNETTE_STRENGTH"] ?? 0]
+        let curve: SIMD4<Float> = [values["TONEMAP_LOWER_CURVE"] ?? 1, values["TONEMAP_UPPER_CURVE"] ?? 1,
+                                   values["TONEMAP_WHITE_CURVE"] ?? 2, values["TONEMAP_WHITE_PATH"] ?? 1]
+        return [settings, curve]
     }
 }
 
@@ -25,7 +41,10 @@ private extension simd_float4x4 {
 
 enum MetalStyleShader {
     static func source(directory: URL) throws -> String {
-        var text = try String(contentsOf: directory.appendingPathComponent("PackLighting.metal"), encoding: .utf8)
+        let pack = directory.appendingPathComponent("PackLighting.metal")
+        guard FileManager.default.fileExists(atPath: pack.path) else { return shader }
+        var text = "#define BUILDER_PACK 1\n"
+        text += try String(contentsOf: pack, encoding: .utf8)
         for (file, key) in [("ExtraLighting","EXTRA"), ("ExtendedLighting","EXTENDED")] {
             let url = directory.appendingPathComponent(file+".metal")
             if FileManager.default.fileExists(atPath: url.path) {
@@ -43,7 +62,7 @@ using namespace metal;
 struct LightingInput {
     float4x4 camera, shadow, orientation;
     float4 sunTime, options;
-    float4 noon, dawn, dusk, night, sky, sunsetSky, moonSky, lamp, curve, gain;
+    float4 noon, dawn, dusk, night, sky, sunsetSky, moonSky, lamp, curve, gain, minimum;
 };
 struct PackVertex {
     float4 position [[attribute(0)]];
@@ -130,13 +149,13 @@ inline float3 previewCore(constant LightingInput &u, int id, float3 tex, float3 
     float sun = ndl * (visibility < 0.0 ? sky*sky : visibility);
     float hemi = .75 + .23*normal.y + .055*abs(normal.z);
     float3 lamps = pow(u.lamp.xyz, float3(1.75)) * (lm.x*lm.x * (.26 + 1.38*lm.x*lm.x));
-    float3 illumination = ambient * (sky*hemi) + direct * sun + lamps + .024;
+    float3 illumination = ambient * (sky*hemi) + direct * sun + lamps + u.minimum.xyz;
     float3 x = max(float3(0), pow(tex,float3(2.2)) * illumination * (u.options.y * u.gain.x));
     float4 p = u.curve;
     float3 mapped;
     if (id == 6) return previewAgX(x);
     if (id == 5) mapped = previewFilm(x,p) / previewFilm(float3(p.w),p);
-    else if (id == 8) mapped = x / pow(1.0 + pow(x,float3(p.x)),float3(1.0/p.x));
+    else if (id == 8 || ((id == 1 || id == 2) && u.gain.z > .5f)) mapped = x / pow(1.0 + pow(x,float3(p.x)),float3(1.0/p.x));
     else if (id == 9) {
         mapped = previewUchimura(x);
         float luma = dot(mapped,float3(.2126,.7152,.0722));
@@ -177,6 +196,7 @@ fragment float4 packFragment(PackPoint v [[stage_in]], constant LightingInput &u
     if (visibility >= 0.0) visibility = mix(visibility, 1.0f, 0.55 * overcast);
     int id = int(u.options.x);
     float3 lit;
+#ifdef BUILDER_PACK
     if (id==7) lit = makeupLighting(rgb,ndl,visibility,v.light.x,v.light.y,u.sunTime.w,u.options.y);
     else if (id==21) lit = sildurLighting(rgb,ndl,visibility,v.light.x,v.light.y,u.sunTime.w,u.options.y);
 #ifdef BUILDER_EXTRA
@@ -185,7 +205,9 @@ fragment float4 packFragment(PackPoint v [[stage_in]], constant LightingInput &u
 #ifdef BUILDER_EXTENDED
     else if (id>=16 && id<=20) lit = extendedLighting(id,rgb,ndl,visibility,v.light.x,v.light.y,u.sunTime.w,u.options.y);
 #endif
-    else lit = previewCore(u,id,rgb,normal,ndl,visibility,v.light);
+    else
+#endif
+        lit = previewCore(u,id,rgb,normal,ndl,visibility,v.light);
     if (!all(isfinite(lit))) lit = rgb;
     if (overcast > 0.0) {
         float sky = overcast * v.light.y * (1.0 - 0.8 * v.light.x);
@@ -196,19 +218,40 @@ fragment float4 packFragment(PackPoint v [[stage_in]], constant LightingInput &u
 }
 
 struct PackUV { float2 uv [[user(locn0)]]; };
+struct FinishInput { float4 settings, curve; };
 fragment float4 packFinish(PackUV p [[stage_in]], texture2d<float> image [[texture(0)]],
-                            sampler s [[sampler(0)]], constant float &strength [[buffer(0)]]) {
-    float2 pixel = float2(1.0/image.get_width(),1.0/image.get_height());
+                            sampler s [[sampler(0)]], constant FinishInput &u [[buffer(0)]]) {
     float3 base = image.sample(s,p.uv).rgb;
-    if (strength <= 0.0) return float4(base,1.0);
-    float3 glow = 0.0;
-    for (int i=0;i<8;i++) {
-        float angle = i*.7853981634;
-        float2 dir = float2(cos(angle),sin(angle)) * pixel;
-        glow += max(image.sample(s,p.uv+dir*3.0).xyz-.92,0.0f);
-        glow += max(image.sample(s,p.uv+dir*9.0).xyz-.92,0.0f)*.5;
+    if (u.settings.x > 0.0f) {
+        float2 pixel = 1.0f / float2(image.get_width(), image.get_height());
+        float3 glow = 0.0f;
+        for (int i=0;i<8;i++) {
+            float angle = i*.7853981634;
+            float2 dir = float2(cos(angle),sin(angle)) * pixel * (u.settings.y * .5f);
+            glow += max(image.sample(s,p.uv+dir*3.0).xyz-.92,0.0f);
+            glow += max(image.sample(s,p.uv+dir*9.0).xyz-.92,0.0f)*.5;
+        }
+        base += glow * (u.settings.x / 6.0f);
     }
-    return float4(base+glow*(strength/6.0),1.0);
+    // Imported numeric controls shape this preview independently of the
+    // optional local GLSL conversion pipeline.
+    if (any(u.curve != float4(1, 1, 2, 1))) {
+        float3 c = saturate(base);
+        float3 low = .5f * pow(saturate(2 * c), float3(u.curve.x));
+        float3 high = 1 - .5f * pow(saturate(2 * (1-c)), float3(u.curve.y));
+        c = select(low, high, c > .5f);
+        float3 shoulder = smoothstep(float3(.3f), float3(1), c);
+        c += (.035f * (u.curve.z - 2)) * shoulder + (.16f * (u.curve.w - 1)) * (1-c) * shoulder;
+        base = max(float3(0), c);
+    }
+    if (u.settings.z != 1) {
+        float grey = dot(base, float3(.2126, .7152, .0722));
+        float saturation = max(max(base.r,base.g),base.b) - min(min(base.r,base.g),base.b);
+        base = mix(float3(grey), base, 1 + (u.settings.z - 1) * (1 - saturate(saturation)));
+    }
+    float2 d = p.uv - .5f;
+    float edge = dot(d, d);
+    return float4(base * saturate(1 - u.settings.w * edge * edge), 1);
 }
 """
 }

@@ -3,11 +3,12 @@ import MetalKit
 import simd
 
 // Exercise the production render passes on a small surface with a raised lamp.
-// Pass the path to the packaged Metal-BSL directory as the first argument.
+// With no arguments, use only the built-in Metal shaders. Pass a local
+// Metal-BSL directory to exercise the converted stages as well.
 func checkAdjustments(directory: URL) throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw MetalPreviewError.unavailable }
-    let data = try Data(contentsOf: directory.appendingPathComponent("manifest.json"))
-    let profile = try JSONDecoder().decode(MetalProfile.self, from: data)
+    let profile: MetalProfile = try CommandLine.arguments.count == 1 ? .builtin
+        : JSONDecoder().decode(MetalProfile.self, from: Data(contentsOf: directory.appendingPathComponent("manifest.json")))
     let renderer = try MetalRenderer(device: device, profile: profile, directory: directory)
     let side = 224
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
@@ -39,8 +40,7 @@ func checkAdjustments(directory: URL) throws {
     let projection = simd_float4x4(diagonal: [0.3, 0.3, -0.025, 1])
     let background = SIMD3<Float>(0.2, 0.4, 0.6)
     let sky = SIMD3<Float>(repeating: -1)
-    let profiles = MetalLook.load(from: directory)
-    precondition(profiles.count == 21)
+    let profiles = profile.isBuiltin ? [.studio, .bsl] : MetalLook.load(from: directory) + [.studio]
     var count = 0
     for style in profiles {
         var last: MetalFrame?
@@ -101,7 +101,24 @@ func checkAdjustments(directory: URL) throws {
         let noShadows = try render(.init(), redraw: true, color: background, shadows: false)
         let wet = try render(.init(weather: 1), redraw: true, color: background, shadows: false)
         precondition(noShadows != wet)
-        if style.id == 3 {
+        if profile.isBuiltin { precondition(noShadows != base, "Shadow pass had no effect") }
+        if style.id == 3 && profile.isBuiltin {
+            let reference = try render(.init(), redraw: true, color: background)
+            let controls: [String: Float] = ["BLOOM_RADIUS": 3, "VIBRANCE": 0, "VIGNETTE_STRENGTH": 1.2,
+                "TONEMAP_LOWER_CURVE": 1.5, "TONEMAP_UPPER_CURVE": 1.5, "TONEMAP_WHITE_CURVE": 3,
+                "TONEMAP_WHITE_PATH": 3, "MINLIGHT_I": 0, "MINLIGHT_R": 0, "MINLIGHT_G": 0, "MINLIGHT_B": 0]
+            for key in controls.keys.sorted() {
+                let adjustments = MetalAdjustments(bsl: [key: controls[key]!])
+                let relight = key.hasPrefix("MINLIGHT_")
+                let changed = try render(adjustments, redraw: relight, color: background)
+                precondition(changed != reference, "No effect from \(key)")
+                last = nil
+                let uncached = try render(adjustments, redraw: true, color: background)
+                precondition(uncached == changed, "Cached and full renders differ for \(key)")
+                let reset = try render(.init(), redraw: relight, color: background)
+                precondition(reset == reference, "Reset failed for \(key)")
+            }
+        } else if style.id == 3 {
             let defaults = profile.bslDefaults
             precondition(defaults.count == 48 && profile.stages["terrain.frag"]?.controls == profile.stages["terrainShadow.frag"]?.controls)
             let tone = profile.stages["tone.frag"]!.controls!
@@ -142,7 +159,7 @@ func checkAdjustments(directory: URL) throws {
 }
 
 do {
-    try checkAdjustments(directory: URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
+    try checkAdjustments(directory: URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "no-shader-resources", isDirectory: true))
 } catch {
     print(error)
     exit(1)

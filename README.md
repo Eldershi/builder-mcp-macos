@@ -2,17 +2,19 @@
 
 # Builder MCP for macOS
 
-[**Download Builder MCP v0.3.3 for Mac (.dmg)**](https://github.com/Eldershi/builder-mcp-macos/releases/download/v0.3.3/Builder-MCP-0.3.3-universal.dmg) · [Release notes](https://github.com/Eldershi/builder-mcp-macos/releases/tag/v0.3.3) · [SHA-256](https://github.com/Eldershi/builder-mcp-macos/releases/download/v0.3.3/SHA256SUMS.txt)
+[**Download Builder MCP v0.3.4 for Mac (.dmg)**](https://github.com/Eldershi/builder-mcp-macos/releases/download/v0.3.4/Builder-MCP-0.3.4-universal.dmg) · [Release notes](https://github.com/Eldershi/builder-mcp-macos/releases/tag/v0.3.4) · [SHA-256](https://github.com/Eldershi/builder-mcp-macos/releases/download/v0.3.4/SHA256SUMS.txt)
 
 **macOS 14 or later · Apple Silicon and Intel · Simplified Chinese interface**
 
 Open the DMG, drag **Builder MCP** to **Applications**, then eject the disk image. Quit any other copy of Builder MCP before opening the installed app.
 
-This build uses an ad hoc signature and has no Apple notarization. macOS may block the first launch. Check the [Apple guidance on opening downloaded apps](https://support.apple.com/en-us/102445) if you see a warning. The DMG uses SceneKit lighting. See [Metal preview](#optional-metal-preview) for local shader builds.
+This build uses an ad hoc signature and has no Apple notarization. macOS may block the first launch. Check the [Apple guidance on opening downloaded apps](https://support.apple.com/en-us/102445) if you see a warning.
+
+**[Metal lighting preview](#metal-lighting-preview) is built into the DMG.** Click the sun in the toolbar to try it. Choose **导入光影包** in the **光影** panel to import a local ZIP.
 
 Build Minecraft structures on a Mac, inspect them from inside and out, and let an MCP client edit the same scene. A command that places a wall appears on the canvas immediately. Press **⌘Z** to undo it.
 
-This is an independent macOS adaptation of [IAFEnvoy’s Builder MCP v0.3.2](https://github.com/IAFEnvoy/BuilderMCP/releases/tag/v0.3.2). The workspace uses SwiftUI and AppKit, with SceneKit for the canvas and an optional Metal preview. The editor retains the upstream Rust/Tauri service and JavaScript scene logic. The current macOS interface is in Simplified Chinese.
+This is an independent macOS adaptation of [IAFEnvoy’s Builder MCP v0.3.2](https://github.com/IAFEnvoy/BuilderMCP/releases/tag/v0.3.2). The workspace uses SwiftUI and AppKit, with SceneKit for standard editing and Metal for live lighting on the same canvas. The editor retains the upstream Rust/Tauri service and JavaScript scene logic. The current macOS interface is in Simplified Chinese.
 
 [Build](#build-on-macos) · [First structure](#edit-a-structure) · [MCP setup](#connect-an-mcp-client) · [Copyright](NOTICE.md)
 
@@ -77,16 +79,34 @@ For a first check, ask the client to inspect the active build without changing i
 
 See [tool definitions](src/mcp-tools.json) for arguments. Block coordinates are `[x, y, z]`, with +X east, +Y up and +Z south.
 
-## Optional Metal preview
+## Metal lighting preview
 
-The standard build uses SceneKit lighting and requires no shader pack. To prepare an optional local BSL preview, install Python 3, Clang, glslang and SPIRV-Cross. Supply your own permitted copy of [BSL Shaders](https://capttatsu.com/bslshaders/) 10.1.8.
+1. Click the sun in the toolbar or enable **画布光影** in the **光影** panel. **Builder Metal** is the default on a fresh install. It uses the current structure, camera and work plane without a shader pack or a running game.
+2. Choose **导入光影包** next to the lighting menu and select a local ZIP up to 24 MiB. The preview starts immediately. The app saves the name and numeric settings locally. Reimporting the same name updates that entry. The minus button removes the entry and keeps the original file.
+3. Adjust brightness or exposure and saturation in the panel. The button between **增强** (Enhance) and **重置** (Reset) opens levels, color, warmth and bloom controls. Set time, weather, sky and floor in **检查器**.
+4. For BSL you can also select an extracted folder or a matching `.zip.txt` preset beside the ZIP. Toggle **沿用实例预设** to compare the preset with the pack defaults. Choose **基础光照** for SceneKit lighting or turn the preview off to resume standard editing.
+
+The editor's Metal shaders use supported parameters such as time-of-day colors, sun angle and tone curves. Coverage varies by pack. The app does not execute GLSL from ZIPs or reproduce the full Iris rendering pipeline. The result can differ from the game.
+
+| Import support | Packs |
+| --- | --- |
+| Import and Metal rendering checked with local ZIPs | BSL, Complementary Reimagined, Complementary Unbound, Photon, Bliss, MakeUp Ultra Fast, Sildur’s Enhanced Default |
+| Parser checks with synthetic parameters only | Solas, Rethinking Voxels, Mellow, Super Duper Vanilla |
+
+Versions and forks can change their settings layout. An unsupported import preserves the current selection. The DMG excludes third-party packs, presets and game assets.
+
+### Development and verification
+
+Run `npm run test:metal` on a Metal-capable Mac to check built-in lighting, synthetic pack import and reset. Add `-- /path/to/pack.zip` to check a local ZIP.
+
+For a separate developer build that translates selected BSL terrain, shadow and post-processing passes, install Python 3, Clang, glslang and SPIRV-Cross and supply your own permitted copy of [BSL Shaders](https://capttatsu.com/bslshaders/) 10.1.8. Normal previews require none of these tools.
 
 ```sh
 python3 tools/metal/build.py /path/to/BSL_v10.1.8.zip
 npm run build:mac-metal
 ```
 
-The [conversion tools](tools/metal) generate files locally in `tools/metal/generated/`. The preview implements selected rendering passes and can differ from in-game lighting. Shader archives, translated shader programs, extracted textures and game assets are excluded. Check the relevant pack terms before sharing a custom build.
+The [conversion tools](tools/metal) generate files in `tools/metal/generated/` locally. Check the pack terms before sharing a custom build.
 
 ## Copyright and license
 

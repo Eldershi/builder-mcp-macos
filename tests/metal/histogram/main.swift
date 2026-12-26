@@ -18,7 +18,8 @@ final class Capture: @unchecked Sendable {
 
 func check(_ folder: URL) throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw MetalPreviewError.unavailable }
-    let profile = try JSONDecoder().decode(MetalProfile.self, from: Data(contentsOf: folder.appendingPathComponent("manifest.json")))
+    let profile: MetalProfile = try CommandLine.arguments.count == 1 ? .builtin
+        : JSONDecoder().decode(MetalProfile.self, from: Data(contentsOf: folder.appendingPathComponent("manifest.json")))
     let renderer = try MetalRenderer(device: device, profile: profile, directory: folder)
     try renderer.updateTextures(["test": CanvasFloor.checkerboard.texturePNG()!], reset: true)
     let shape = ModelShape(points: [0,0,0, 0,0,1, 1,0,1, 1,0,0],
@@ -39,7 +40,8 @@ func check(_ folder: URL) throws {
         desc.storageMode = .shared
         desc.usage = .renderTarget
         guard let texture = device.makeTexture(descriptor:desc) else { throw MetalPreviewError.memory }
-        for style in MetalLook.load(from: folder) {
+        let styles = profile.isBuiltin ? [.studio, .bsl] : MetalLook.load(from: folder) + [.studio]
+        for style in styles {
             func capture(_ values: MetalAdjustments, _ batches:[MetalBatch], ground:[MetalBatch] = [], overlay:Bool = false,
                          redraw:Bool = true) throws -> LightHistogram {
                 let options = MetalOptions(minutes:820, exposure:1, shadows:false, style:style, adjustments:values)
@@ -81,4 +83,4 @@ func check(_ folder: URL) throws {
     print(device.name,captures,"histograms with real Metal passes verified")
 }
 
-try check(URL(fileURLWithPath: CommandLine.arguments[1], isDirectory:true))
+try check(URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "no-shader-resources", isDirectory:true))

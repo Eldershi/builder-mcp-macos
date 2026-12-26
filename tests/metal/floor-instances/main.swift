@@ -2,11 +2,11 @@ import AppKit
 import MetalKit
 import simd
 
-// Run against the packaged Metal-BSL assets, with no active document or UI.
+// No arguments tests the release pipeline. An optional path tests a local conversion.
 func checkFloor(_ directory: URL) throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw MetalPreviewError.unavailable }
-    let data = try Data(contentsOf: directory.appendingPathComponent("manifest.json"))
-    let profile = try JSONDecoder().decode(MetalProfile.self, from: data)
+    let profile: MetalProfile = try CommandLine.arguments.count == 1 ? .builtin
+        : JSONDecoder().decode(MetalProfile.self, from: Data(contentsOf: directory.appendingPathComponent("manifest.json")))
     let renderer = try MetalRenderer(device: device, profile: profile, directory: directory)
     let side = 256
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
@@ -74,7 +74,7 @@ func checkFloor(_ directory: URL) throws {
     let scene = try MetalSceneBuffers.prepare(device: device, chunks: ["chunk": [document]],
                                              cached: [:], translucent: [])
     let bg: [UInt8] = [153, 102, 51, 255]
-    let styles = MetalLook.load(from: directory)
+    let styles = profile.isBuiltin ? [MetalLook.studio, .bsl] : MetalLook.load(from: directory)
     for style in styles {
         func render(_ ground: [MetalBatch], document: Bool = false, shadows: Bool = true,
                     view: simd_float4x4? = nil, zoom: simd_float4x4? = nil) throws -> [UInt8] {
@@ -132,7 +132,7 @@ func checkFloor(_ directory: URL) throws {
 }
 
 do {
-    try checkFloor(URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
+    try checkFloor(URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "no-shader-resources", isDirectory: true))
 } catch {
     print(error)
     exit(1)

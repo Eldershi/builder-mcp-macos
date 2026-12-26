@@ -59,47 +59,72 @@ struct CanvasLightSample {
     }()
 }
 
-private struct PackLighting: Codable {
-    var name:String
-    var base, instance:[String:Double]
-    var hasInstance:Bool
-}
-
 @MainActor final class CanvasLighting: ObservableObject {
     private weak var model:StudioModel?
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
     @Published private(set) var enabled = false
     @Published private(set) var tuning = LightTuning()
-    @Published private var imported:PackLighting?
-    @Published private(set) var usePack:Bool
-    @Published private(set) var instance:Bool
+    @Published private(set) var instance: Bool
     @Published private(set) var error = ""
     @Published private(set) var loading = false
     @Published private(set) var preparing = false
     @Published private(set) var useMetal: Bool
-    @Published private(set) var style: MetalLook
     @Published private(set) var rendererError = ""
-    private var reading:Task<Void,Never>?
-    init(model:StudioModel) {
+    @Published private var library: [ImportedLighting]
+    @Published private var selection: Int
+    private var reading: Task<Void, Never>?
+    private static let libraryKey = "builder.lighting.imports"
+
+    init(model: StudioModel, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         self.model = model
         let id = defaults.integer(forKey: "builder.lighting.style")
-        style = MetalLook.available.first { $0.id == id } ?? .bsl
-        useMetal = MetalProfile.bundled != nil && (defaults.object(forKey: "builder.lighting.metal") as? Bool ?? true)
-        let savedPack = defaults.data(forKey:"builder.lighting.parameters").flatMap{try? JSONDecoder().decode(PackLighting.self,from:$0)}
-        imported = savedPack
-        usePack = savedPack != nil && defaults.bool(forKey:"builder.lighting.usePack")
-        instance = defaults.object(forKey:"builder.lighting.preset") as? Bool ?? true
+        let data = defaults.data(forKey: Self.libraryKey)
+        var packs = data.flatMap { try? JSONDecoder().decode([ImportedLighting].self, from: $0) }?.filter { $0.valid } ?? []
+        let previous = defaults.data(forKey: "builder.lighting.parameters")
+            .flatMap { try? JSONDecoder().decode(PackLighting.self, from: $0) }
+        if data == nil, let previous {
+            packs.append(ImportedLighting(id: 100, title: previous.name, look: .bsl, bsl: previous))
+        }
+        library = packs
+        if data == nil, !packs.isEmpty, let saved = try? JSONEncoder().encode(packs) {
+            defaults.set(saved, forKey: Self.libraryKey)
+        }
+        let migrated = data == nil && defaults.bool(forKey: "builder.lighting.usePack") && previous != nil
+        let known = packs.contains { $0.id == id } || MetalLook.available.contains { $0.id == id }
+        let restorePrevious = migrated && MetalProfile.active.isBuiltin
+        selection = restorePrevious ? 100 : (known ? id : MetalLook.available[0].id)
+        if restorePrevious { defaults.set(100, forKey: "builder.lighting.style") }
+        useMetal = defaults.object(forKey: "builder.lighting.metal") as? Bool ?? true
+        instance = defaults.object(forKey: "builder.lighting.preset") as? Bool ?? true
         restoreTuning()
     }
-    var packName:String? {imported?.name}
-    var hasInstance:Bool {usePack && imported?.hasInstance == true}
-    private var parameters:[String:Double] {
-        guard usePack, let imported else {return CanvasLightSample.studio}
-        return instance ? imported.instance : imported.base
+
+    var choices: [(Int,String)] {
+        MetalLook.available.map { ($0.id, $0.name) } + library.map { ($0.id, $0.title) } + [(0, "基础光照")]
     }
-    private var defaultShadows: Bool { useMetal ? defaults.bool(forKey:"builder.lighting.metalShadows") : parameters["SHADOW"] != 0 }
+    private var current: ImportedLighting? { library.first { $0.id == selection } }
+    var canRemove: Bool { useMetal && current != nil }
+    var style: MetalLook { current?.look ?? MetalLook.available.first { $0.id == selection } ?? .studio }
+    private var pack: PackLighting? { current?.bsl }
+    var hasInstance: Bool { pack?.hasInstance == true }
+    private var parameters: [String: Double] { pack?.values(instance) ?? CanvasLightSample.studio }
+    private var defaultShadows: Bool {
+        if !useMetal || pack != nil { return parameters["SHADOW"] != 0 }
+        return defaults.object(forKey: "builder.lighting.metalShadows") as? Bool ?? true
+    }
     var shadows: Bool { tuning.shadows ?? defaultShadows }
-    var isBSL: Bool { previewID == 3 && !MetalAdjustments.bslDefaults.isEmpty }
+    var isBSL: Bool { useMetal && style.id == 3 }
+    private var tilt: Float {
+        if let pack {
+            return Float(max(-85, min(85, pack.values(instance)["sunPathRotation"] ?? Double(style.tilt))))
+        }
+        return style.id == 3 ? MetalProfile.active.sunPathRotation : style.tilt
+    }
+    private var baseline: [String: Float] {
+        guard isBSL else { return [:] }
+        return pack == nil ? MetalAdjustments.bslDefaults : PackLighting.controls(parameters)
+    }
     private let adjustmentsWindow = AdjustmentWindow()
     private var request = UUID()
     @Published private(set) var enhancing = false
@@ -135,8 +160,10 @@ private struct PackLighting: Codable {
             self.saveTuning()
         }
     }
-    var previewID: Int { useMetal ? style.id : 0 }
-    private var tuningKey: String { "builder.lighting.controls." + String(previewID) }
+    var previewID: Int { useMetal ? selection : 0 }
+    private var tuningKey: String {
+        "builder.lighting.controls." + String(previewID) + (hasInstance && instance && useMetal ? ".preset" : "")
+    }
     private func restoreTuning() {
         if let data = defaults.data(forKey: tuningKey), let value = try? JSONDecoder().decode(LightTuning.self, from: data) {
             tuning = value
@@ -148,6 +175,7 @@ private struct PackLighting: Codable {
             if !useMetal { settings.shadows = defaults.object(forKey:"builder.lighting.shadowOverride") as? Bool }
             tuning = settings
         }
+        tuning.baseline = baseline
     }
     private func saveTuning() {
         if let data = try? JSONEncoder().encode(tuning) { defaults.set(data, forKey: tuningKey) }
@@ -159,12 +187,13 @@ private struct PackLighting: Codable {
         saveTuning()
     }
     func setBSL(_ key: String, _ value: Double) {
-        guard value.isFinite, MetalAdjustments.bslDefaults[key] != nil, tuning[bsl: key] != value else { return }
+        guard value.isFinite, tuning.baseline[key] != nil, tuning[bsl: key] != value else { return }
         tuning[bsl: key] = value
         saveTuning()
     }
     func resetTuning() {
         tuning = LightTuning()
+        tuning.baseline = baseline
         if useMetal { model?.environment.resetClouds(previewID) }
         saveTuning()
     }
@@ -173,7 +202,7 @@ private struct PackLighting: Codable {
         if enabled && useMetal {
             let t = Float((minutes + 720) % 1440) / 1440
             let angle = (t + (0.5 - 0.5 * cos(t * .pi) - t) / 3) * 2 * .pi
-            let tilt = (style.id == 3 ? MetalProfile.bundled?.sunPathRotation ?? style.tilt : style.tilt) * .pi / 180
+            let tilt = self.tilt * .pi / 180
             return SIMD3(-sin(angle), cos(angle)*cos(tilt), -cos(angle)*sin(tilt))
         }
         let angle = Float(minutes - 360) * .pi / 720
@@ -185,20 +214,36 @@ private struct PackLighting: Codable {
         refresh()
     }
     func setPreparing(_ value: Bool) { preparing = value }
-    func setPreview(_ id: Int) {
-        if let next = MetalLook.available.first(where: { $0.id == id }) {
-            style = next
-            defaults.set(next.id, forKey: "builder.lighting.style")
-        }
-        setMetal(id != 0)
-        if !enabled { toggle() }
-    }
-    private func setMetal(_ value: Bool) {
+    func setPreview(_ id: Int) { select(id, activate: true) }
+    private func select(_ id: Int, activate: Bool) {
+        guard choices.contains(where: { $0.0 == id }) else { return }
         rendererError = ""
-        useMetal = value && MetalProfile.bundled != nil
+        error = ""
+        if id != 0 {
+            selection = id
+            defaults.set(id, forKey: "builder.lighting.style")
+        }
+        useMetal = id != 0
         defaults.set(useMetal, forKey: "builder.lighting.metal")
         restoreTuning()
-        refresh()
+        if activate && !enabled { toggle() } else { refresh() }
+    }
+    private func saveLibrary(_ packs: [ImportedLighting]) throws {
+        let data = try JSONEncoder().encode(packs)
+        defaults.set(data, forKey: Self.libraryKey)
+        library = packs
+    }
+    func removeSelection() {
+        guard canRemove else { return }
+        let id = selection
+        do {
+            try saveLibrary(library.filter { $0.id != id })
+            for suffix in ["", ".preset"] {
+                defaults.removeObject(forKey: "builder.lighting.controls." + String(id) + suffix)
+            }
+            model?.environment.resetClouds(id)
+            select(MetalLook.studio.id, activate: false)
+        } catch { self.error = "无法更新光影列表。" }
     }
     func metalFailed(_ error: Error) {
         preparing = false
@@ -214,6 +259,23 @@ private struct PackLighting: Codable {
         if enabled {model?.inspector = true;model?.inspectorPage = "lighting"}
         refresh()
     }
+    func metalOptions(minutes: Int, weather: Float) -> MetalOptions {
+        let brightness = tuning[.brightness] / 100
+        var settings = tuning.adjustments
+        settings.weather = weather
+        var look = style
+        var exposure = Float(brightness)
+        if pack != nil {
+            settings.sunOffset = tilt - MetalProfile.active.sunPathRotation
+            if MetalProfile.active.isBuiltin {
+                look = PackLighting.preview(settings.bsl, minutes: minutes, tilt: tilt)
+                exposure *= exp2(settings.bsl["EXPOSURE"] ?? 0)
+                settings.bloom *= Float(min(4, max(0, parameters["BLOOM_STRENGTH"] ?? 1)))
+            }
+        }
+        return MetalOptions(minutes: minutes, exposure: exposure,
+                            shadows: shadows, style: look, adjustments: settings)
+    }
     private func refresh() {
         if enhancing { request = UUID(); enhancing = false }
         guard let model else { return }
@@ -221,25 +283,21 @@ private struct PackLighting: Codable {
         let metal = enabled && useMetal
         if !metal { adjustmentsWindow.close() }
         let brightness = tuning[.brightness] / 100
-        var settings = tuning.adjustments
-        settings.weather = environment.weather.amount
-        let options = MetalOptions(minutes: environment.minutes, exposure: Float(brightness),
-                                   shadows: shadows, style: style, adjustments: settings)
-        model.canvas?.updateMetal(metal ? options : nil)
+        let weather = environment.weather.amount
+        let options = metal ? metalOptions(minutes: environment.minutes, weather: weather) : nil
+        model.canvas?.updateMetal(options)
         model.world.applyLight(enabled && !metal ? CanvasLightSample(
             minutes: environment.minutes, parameters: parameters, brightness: brightness,
-            shadows: shadows, weather: settings.weather, sunOffset: 0) : nil)
+            shadows: shadows, weather: weather, sunOffset: 0) : nil)
         model.canvas?.syncAtmosphere()
         model.canvas?.needsDisplay = true
     }
     func setShadows(_ value: Bool) { tuning.shadows = value; saveTuning() }
-    private func resetOverride() { tuning.shadows = nil; saveTuning() }
-    func setSource(_ pack:Bool) {
-        usePack = pack && imported != nil;defaults.set(usePack,forKey:"builder.lighting.usePack")
-        resetOverride()
-    }
-    func setInstance(_ value:Bool) {
-        instance = value;defaults.set(value,forKey:"builder.lighting.preset");resetOverride()
+    func setInstance(_ value: Bool) {
+        instance = value
+        defaults.set(value, forKey: "builder.lighting.preset")
+        restoreTuning()
+        refresh()
     }
     var packDirectory:URL? {
         if let path = defaults.string(forKey:"builder.preview.instance") {
@@ -260,11 +318,22 @@ private struct PackLighting: Codable {
         let panel = NSOpenPanel()
         panel.directoryURL = packDirectory;panel.canChooseDirectories = true
         panel.allowedContentTypes = [.zip,.plainText];panel.allowsMultipleSelection = false
-        panel.prompt = "导入参数";panel.message = "选择 BSL 光影包、解压目录或配套的 .zip.txt 预设。"
+        panel.prompt = "导入光影包";panel.message = "选择支持的光影包 ZIP，或 BSL 文件夹、配套的 .zip.txt 预设。"
         guard let window = model?.window else {return}
         panel.beginSheetModal(for:window) {response in
             if response == .OK, let url = panel.url {self.read(url)}
         }
+    }
+    func importLighting(_ data: Payload, name: String, sidecar: Bool, preferPreset: Bool) throws {
+        let previous = library.first { $0.title == name }
+        let id = previous?.id ?? ((library.map { $0.id }.max() ?? 99) + 1)
+        let item = try ImportedLighting.parse(data, name: name, id: id, sidecar: sidecar)
+        try saveLibrary(library.filter { $0.id != id } + [item])
+        if preferPreset {
+            instance = true
+            defaults.set(true, forKey: "builder.lighting.preset")
+        }
+        setPreview(id)
     }
     func read(_ url:URL) {
         reading?.cancel();loading = true;error = ""
@@ -294,15 +363,16 @@ private struct PackLighting: Codable {
                 let result = try await web.callAsyncJavaScript("return await window.builderLightingParameters(encoded,settings,overrides)",
                     arguments:["encoded":input.0,"settings":input.1,"overrides":input.2],in:nil,contentWorld:.page)
                 try Task.checkCancellation()
-                guard let data = result as? Payload, let base = data["base"] as? [String:Double],
-                      let saved = data["instance"] as? [String:Double] else {throw CocoaError(.fileReadCorruptFile)}
-                let profile = PackLighting(name:pack.pathExtension.lowercased()=="zip" ? pack.deletingPathExtension().lastPathComponent : pack.lastPathComponent,
-                                           base:base,instance:saved,hasInstance:input.3)
-                let encoded = try JSONEncoder().encode(profile)
-                imported = profile;defaults.set(encoded,forKey:"builder.lighting.parameters")
-                if url.pathExtension.lowercased()=="txt" {setInstance(true)}
-                setSource(true)
-            } catch {if !Task.isCancelled {self.error = "未导入参数。请检查 BSL 光影包及配套预设。"}}
+                guard let data = result as? Payload else { throw CocoaError(.fileReadCorruptFile) }
+                let name = pack.pathExtension.lowercased() == "zip" ? pack.deletingPathExtension().lastPathComponent : pack.lastPathComponent
+                try importLighting(data, name: name, sidecar: input.3, preferPreset: url.pathExtension.lowercased() == "txt")
+            } catch {
+                if !Task.isCancelled {
+                    self.error = (error as? CocoaError)?.code == .fileReadTooLarge
+                        ? "文件过大。光影包最大为 24 MiB，预设文件最大为 256 KiB。"
+                        : "无法导入。请检查光影包版本、文件内容或配套预设。"
+                }
+            }
             if !Task.isCancelled {loading = false}
         }
     }

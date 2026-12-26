@@ -29,12 +29,16 @@ enum LightParameter: String, CaseIterable {
 struct LightTuning: Codable, Equatable {
     private var values = [String: Double]()
     var shadows: Bool?
+    // Save only manual adjustments. Reset and preset switches resolve the
+    // current pack values again, even after the pack has been updated.
+    private enum CodingKeys: String, CodingKey { case values, shadows }
+    var baseline = [String: Float]()
     subscript(_ field: LightParameter) -> Double {
         get { field.clamp(values[field.rawValue] ?? field.neutral) }
         set { values[field.rawValue] = field.clamp(newValue) }
     }
     subscript(bsl key: String) -> Double {
-        get { values["bsl."+key] ?? Double(MetalAdjustments.bslDefaults[key] ?? 0) }
+        get { values["bsl."+key] ?? Double(baseline[key] ?? 0) }
         set { values["bsl."+key] = newValue }
     }
     var levels: LightLevels {
@@ -47,10 +51,10 @@ struct LightTuning: Codable, Equatable {
     }
     var isNeutral: Bool {
         LightParameter.allCases.allSatisfy { self[$0] == $0.neutral } && levels == LightLevels() &&
-        MetalAdjustments.bslDefaults.allSatisfy { abs(self[bsl:$0.key] - Double($0.value)) < 0.00001 }
+        baseline.allSatisfy { abs(self[bsl:$0.key] - Double($0.value)) < 0.00001 }
     }
     var adjustments: MetalAdjustments {
-        var controls = [String:Float]()
+        var controls = baseline
         for (key,value) in values where key.hasPrefix("bsl.") { controls[String(key.dropFirst(4))] = Float(value) }
         return MetalAdjustments(contrast: Float(self[.contrast] / 100), saturation: Float(self[.saturation] / 100),
                          warmth: Float(self[.warmth] / 100), bloom: Float(self[.bloom] / 100),
@@ -132,7 +136,7 @@ struct MainLightSlider: View {
             PanelSlider(title:"曝光",range:-2...2,
                         value:Binding(get:{lighting.tuning[bsl:"EXPOSURE"]},set:{lighting.setBSL("EXPOSURE",$0)}),
                         decimals:2,unit:"",compact:compact)
-                .contextMenu { Button("还原曝光") { lighting.setBSL("EXPOSURE", Double(MetalAdjustments.bslDefaults["EXPOSURE"] ?? 0)) } }
+                .contextMenu { Button("还原曝光") { lighting.setBSL("EXPOSURE", Double(lighting.tuning.baseline["EXPOSURE"] ?? 0)) } }
         } else {
             LightSlider(lighting:lighting,key:.brightness,compact:compact)
         }
@@ -153,19 +157,31 @@ struct CanvasLightingControls: View {
     @ObservedObject var environment: CanvasEnvironment
 
     private var package: some View {
-        let choices = [(0,"基础光照")] + MetalLook.available.sorted { $0.name < $1.name }.map { ($0.id, $0.name) }
         return VStack(alignment:.leading,spacing:10) {
             HStack {
                 Toggle("画布光影",isOn:Binding(get:{lighting.enabled},set:{_ in lighting.toggle()}))
-                    .fontWeight(.semibold)
+                    .toggleStyle(.checkbox).fontWeight(.semibold)
                 Spacer()
                 if lighting.preparing && lighting.enabled && lighting.useMetal { ProgressView().controlSize(.small) }
             }
-            if MetalProfile.bundled != nil {
-                PanelMenu(label:"光影包",choices:choices,value:Binding(get:{lighting.previewID},set:lighting.setPreview),full:true)
+            HStack(spacing:6) {
+                PanelMenu(label:"光影包",choices:lighting.choices,
+                          value:Binding(get:{lighting.previewID},set:lighting.setPreview),full:true)
+                    .accessibilityValue(lighting.choices.first { $0.0 == lighting.previewID }?.1 ?? "")
+                if lighting.loading { ProgressView().controlSize(.small) }
+                else {
+                    iconButton("导入光影包","square.and.arrow.down",action:lighting.chooseFile)
+                    if lighting.canRemove {
+                        iconButton("从列表移除，保留原文件","minus.circle",action:lighting.removeSelection)
+                    }
+                }
+            }
+            if !lighting.error.isEmpty { Text(lighting.error).foregroundStyle(.secondary) }
+            if lighting.hasInstance {
+                Toggle("沿用实例预设",isOn:Binding(get:{lighting.instance},set:lighting.setInstance)).toggleStyle(.checkbox)
             }
             HStack(spacing:16) {
-                Toggle("方块投影",isOn:Binding(get:{lighting.shadows},set:lighting.setShadows))
+                Toggle("方块投影",isOn:Binding(get:{lighting.shadows},set:lighting.setShadows)).toggleStyle(.checkbox)
                 if lighting.useMetal && environment.backdrop == .skybox {
                     ShaderCloudToggle(environment:environment,id:lighting.previewID)
                 }
@@ -174,28 +190,10 @@ struct CanvasLightingControls: View {
         }
     }
 
-    private var importedSettings: some View {
-        VStack(alignment:.leading,spacing:10) {
-            HStack {
-                Text("参数来源").fontWeight(.semibold)
-                Spacer()
-                if lighting.loading { ProgressView().controlSize(.small) }
-                iconButton("导入 BSL 参数","square.and.arrow.down",action:lighting.chooseFile)
-            }
-            if let name = lighting.packName {
-                PanelMenu(label:"参数来源",choices:[(false,"画布默认"),(true,name)],value:Binding(get:{lighting.usePack},set:lighting.setSource),full:true)
-            }
-            if !lighting.error.isEmpty { Text(lighting.error).foregroundStyle(.secondary) }
-            if lighting.hasInstance {
-                Toggle("沿用实例预设",isOn:Binding(get:{lighting.instance},set:lighting.setInstance)).toggleStyle(.checkbox)
-            }
-        }
-    }
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
                 package
-                if !lighting.useMetal { importedSettings }
                 Divider()
                 VStack(alignment:.leading,spacing:8) {
                     Text("调整").fontWeight(.semibold)
@@ -204,6 +202,6 @@ struct CanvasLightingControls: View {
                     AdjustmentActions(lighting:lighting,environment:environment).padding(.top,3)
                 }.disabled(!lighting.enabled).id(lighting.previewID)
             }.padding(.horizontal,12).padding(.bottom,12)
-        }.toggleStyle(.checkbox)
+        }
     }
 }

@@ -1,7 +1,7 @@
 {
   "name": "buildermcp",
   "private": true,
-  "version": "0.3.3",
+  "version": "0.3.4",
   "type": "module",
   "scripts": {
     "tauri": "tauri",
@@ -9,6 +9,7 @@
     "build": "vite build",
     "build:mac-metal": "tauri build --bundles app --config src-tauri/tauri.metal.conf.json",
     "test": "node --test",
+    "test:metal": "node tests/metal/import/run.mjs",
     "preview": "vite preview --host 127.0.0.1"
   },
   "devDependencies": {

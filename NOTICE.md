@@ -9,9 +9,9 @@
 - **Modified version / 修改版** — [Builder MCP for macOS](https://github.com/Eldershi/builder-mcp-macos), © 2026 Eldershi and contributors, for their respective modifications.
 - **Modification date / 修改日期** — 2026-12-26.
 
-This is an independently maintained adaptation. The upstream project provides the editor core, structure handling, local MCP service and application icons. This edition adds a SwiftUI and AppKit workspace, a SceneKit canvas, optional Metal previews, free camera controls, resource pack indexing and support for Sponge schematics. Original authors retain their rights in their work. Please direct reports about this edition to its own repository.
+This is an independently maintained adaptation. The upstream project provides the editor core, structure handling, local MCP service and application icons. This edition adds a SwiftUI and AppKit workspace, a SceneKit canvas, built-in Metal lighting and local shader pack import, free camera controls, resource pack indexing and support for Sponge schematics. Original authors retain their rights in their work. Please direct reports about this edition to its own repository.
 
-本项目为独立维护的修改版。编辑器核心、结构文件处理、本机 MCP 服务及应用图标源自上游。此版本增加了 SwiftUI 与 AppKit 工作区、SceneKit 画布、可选的 Metal 预览、自由视角、资源包索引及 Sponge 蓝图支持。原作者保留其作品的权利。本版本的问题请反馈至本仓库。
+本项目为独立维护的修改版。编辑器核心、结构文件处理、本机 MCP 服务及应用图标源自上游。此版本增加了 SwiftUI 与 AppKit 工作区、SceneKit 画布、内置 Metal 光影预览与本机光影包导入、自由视角、资源包索引及 Sponge 蓝图支持。原作者保留其作品的权利。本版本的问题请反馈至本仓库。
 
 The covered program is distributed under the **GNU Affero General Public License, version 3**. You may copy, modify and redistribute it under the terms of the [full license](LICENSE). It comes without warranty, including any implied warranty of merchantability or fitness for a particular purpose, to the extent permitted by law. [Source code and build scripts](https://github.com/Eldershi/builder-mcp-macos) are available to users of this edition, including those interacting through MCP. When providing a modified version over a network, see section 13 of the license.
 

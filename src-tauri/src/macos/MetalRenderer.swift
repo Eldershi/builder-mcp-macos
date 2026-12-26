@@ -6,7 +6,7 @@ enum MetalPreviewError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unavailable: return "当前设备无法使用 Metal。"
-        case .assets: return "BSL 渲染资源不完整。"
+        case .assets: return "Metal 渲染资源不完整。"
         case .geometry: return "无法载入当前方块模型。"
         case .memory: return "无法分配画布显存。"
         case .render: return "Metal 未能绘制画布。"
@@ -152,10 +152,12 @@ final class MetalRenderer {
             return t
         }
         fallback = try solid([128,128,128,255])
-        attachments["normals"] = try solid([128,128,255,255])
-        attachments["specular"] = try solid(.zero)
-        attachments["colortex2"] = attachments["specular"]
-        attachments["noisetex"] = try loader.newTexture(URL: directory.appendingPathComponent("noise.png"), options: Self.loadOptions)
+        if !profile.isBuiltin {
+            attachments["normals"] = try solid([128,128,255,255])
+            attachments["specular"] = try solid(.zero)
+            attachments["colortex2"] = attachments["specular"]
+            attachments["noisetex"] = try loader.newTexture(URL: directory.appendingPathComponent("noise.png"), options: Self.loadOptions)
+        }
 
         let library = try device.makeLibrary(source: guideSource, options: nil)
         let guide = MTLRenderPipelineDescriptor()
@@ -164,10 +166,15 @@ final class MetalRenderer {
         guide.colorAttachments[0].pixelFormat = .bgra8Unorm
         Self.enableBlending(guide)
         guides = try device.makeRenderPipelineState(descriptor: guide)
-        for name in ["terrain", "terrainShadow", "shadow", "bloom", "tone", "fxaa", "finalDisplay"] {
-            try makePass(name, directory: directory)
-        }
-        if FileManager.default.fileExists(atPath: directory.appendingPathComponent("CoreLighting.json").path) {
+        if profile.isBuiltin {
+            let builtin = try device.makeLibrary(source: BuiltinMetal.source, options: nil)
+            for name in ["terrainStyle", "packFinish", "shadow", "fxaa", "finalDisplay"] {
+                try makePass(name, directory: directory, styles: builtin)
+            }
+        } else {
+            for name in ["terrain", "terrainShadow", "shadow", "bloom", "tone", "fxaa", "finalDisplay"] {
+                try makePass(name, directory: directory)
+            }
             let source = try MetalStyleShader.source(directory: directory)
             let styles = try device.makeLibrary(source: source, options: nil)
             try makePass("terrainStyle", directory: directory, styles: styles)
@@ -188,13 +195,19 @@ final class MetalRenderer {
         let pack = name == "terrainStyle"
         let finish = name == "packFinish"
         let asset = pack ? "terrain" : finish ? "fxaa" : name
-        guard let vs = profile.stages[asset+".vert"], let fs = profile.stages[asset+".frag"],
-              (0...4096).contains(vs.size), (0...4096).contains(fs.size) else { throw MetalPreviewError.assets }
+        func stage(_ ext: String) throws -> MetalStage {
+            if profile.isBuiltin { return BuiltinMetal.stages[name+"."+ext] ?? BuiltinMetal.empty }
+            guard let stage = profile.stages[asset+"."+ext], (0...4096).contains(stage.size)
+            else { throw MetalPreviewError.assets }
+            return stage
+        }
+        let vs = try stage("vert"), fs = try stage("frag")
         func compile(_ ext: String) throws -> MTLFunction {
-            if let styles, pack || ext == "frag" {
-                let fnName = finish ? "packFinish" : (ext == "vert" ? "packVertex" : "packFragment")
-                guard let function = styles.makeFunction(name: fnName) else { throw MetalPreviewError.assets }
-                return function
+            if let styles, profile.isBuiltin || pack || ext == "frag" {
+                let names = BuiltinMetal.functions(name)
+                guard let fn = styles.makeFunction(name: ext == "vert" ? names.vertex : names.fragment)
+                else { throw MetalPreviewError.assets }
+                return fn
             }
             let source = try String(contentsOf: directory.appendingPathComponent(asset + "." + ext + ".metal"), encoding: .utf8)
             let library = try device.makeLibrary(source: source, options: nil)
@@ -259,8 +272,11 @@ final class MetalRenderer {
         try allocate("depthtex0", .depth32Float)
         try allocate("shadowtex0", .depth32Float, shadow: true)
         try allocate("shadowColor", .rgba8Unorm, transient: true, shadow: true)
-        for name in ["g3", "g6", "g7", "history"] { try allocate(name, .rgba8Unorm, transient: true) }
-        for name in ["bloom", "tone", "fxaa"] { try allocate(name, .rgba8Unorm) }
+        if !profile.isBuiltin {
+            for name in ["g3", "g6", "g7", "history"] { try allocate(name, .rgba8Unorm, transient: true) }
+            try allocate("bloom", .rgba8Unorm)
+        }
+        for name in ["tone", "fxaa"] { try allocate(name, .rgba8Unorm) }
         viewport = SIMD2(width, height)
     }
 
@@ -313,13 +329,15 @@ final class MetalRenderer {
             e.setFragmentSamplerState(shadowSampler, index: 1)
             return e
         }
-        frame.uniforms(pass.vertex, pass: pass.name).withUnsafeBytes { raw in
-            if let start = raw.baseAddress { e.setVertexBytes(start, length: raw.count, index: 0) }
+        if pass.vertex.size > 0 {
+            frame.uniforms(pass.vertex, pass: pass.name).withUnsafeBytes { raw in
+                if let start = raw.baseAddress { e.setVertexBytes(start, length: raw.count, index: 0) }
+            }
         }
         if pass.name == "packFinish" {
-            let base = frame.style.colors?[9][1] ?? (frame.style.id == 21 ? 0 : Float(0.08))
-            var amount = base * frame.adjustments.bloom
-            e.setFragmentBytes(&amount, length: 4, index: 0)
+            frame.finishParameters.withUnsafeBytes { raw in
+                e.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 0)
+            }
             e.setFragmentTexture(attachments["colortex0"], index: 0)
             e.setFragmentSamplerState(linear, index: 0)
             return e
@@ -352,7 +370,7 @@ final class MetalRenderer {
 
     private func geometry(_ cmd: MTLCommandBuffer, _ frame: MetalFrame, _ batches: [MetalBatch],
                           shadow: Bool, floor: [MetalBatch] = []) throws {
-        let pack = !shadow && frame.style.id != 3
+        let pack = !shadow && (profile.isBuiltin || frame.style.id != 3)
         let name = shadow ? "shadow" : pack ? "terrainStyle" : (frame.shadows ? "terrainShadow" : "terrain")
         guard let pass = passes[name] else { throw MetalPreviewError.assets }
         let colors = shadow ? ["shadowColor"] : pack ? ["colortex0"] : ["colortex0", "g3", "g6", "g7"]
@@ -456,7 +474,7 @@ final class MetalRenderer {
         // Bloom strength and radius change how tone mapping combines the existing
         // blur levels. No new shadow, terrain or blur pyramid pass is needed.
         let toneChanged = lastAdjustments.bloom != frame.adjustments.bloom || lastAdjustments.bsl != frame.adjustments.bsl
-        let lighting = frame.style.id == 3 ? [("bloom", "colortex0"), ("tone", "bloom")] : [("packFinish", "colortex0")]
+        let lighting = !profile.isBuiltin && frame.style.id == 3 ? [("bloom", "colortex0"), ("tone", "bloom")] : [("packFinish", "colortex0")]
         for (name, input) in lighting + [("fxaa", "tone"), ("finalDisplay", "fxaa")] {
             if !redraw && name != "finalDisplay" && (!toneChanged || name == "bloom") { continue }
             let out = name == "finalDisplay" ? texture : attachments[name == "packFinish" ? "tone" : name]!

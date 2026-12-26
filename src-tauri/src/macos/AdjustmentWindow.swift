@@ -106,7 +106,7 @@ private struct AdjustmentEditor: View {
     private func control(_ key:String, _ title:String, _ limits:ClosedRange<Double>, _ places:Int = 2, tint:Color? = nil) -> some View {
         PanelSlider(title:title,range:limits,value:Binding(get:{lighting.tuning[bsl:key]},set:{lighting.setBSL(key,$0)}),
                     decimals:places,unit:"",tint:tint,compact:true)
-            .contextMenu { Button("还原"+title) { lighting.setBSL(key,Double(MetalAdjustments.bslDefaults[key] ?? 0)) } }
+            .contextMenu { Button("还原"+title) { lighting.setBSL(key,Double(lighting.tuning.baseline[key] ?? 0)) } }
     }
 
     private var currentPhase: String {
@@ -167,7 +167,7 @@ private struct AdjustmentEditor: View {
                 control("VIBRANCE","自然饱和度",0...2)
                 basic(.brightness)
             }
-            if lighting.style.id != 21 { basic(.bloom) }
+            if ![21,24].contains(lighting.style.id) { basic(.bloom) }
             if lighting.isBSL { control("BLOOM_RADIUS","泛光半径",1...3,0) }
         }
     }

@@ -191,9 +191,17 @@ struct PanelMenu<Value: Hashable>: View {
     var full = false
     var body: some View {
         Menu {
-            Picker(label, selection: $value) {
-                ForEach(choices, id: \.0) { key, title in Text(title).tag(key) }
-            }.pickerStyle(.inline).labelsHidden()
+            ForEach(choices, id: \.0) { key, title in
+                Button {
+                    value = key
+                } label: {
+                    if key == value {
+                        Label(title, systemImage: "checkmark")
+                    } else {
+                        Text(verbatim: title)
+                    }
+                }
+            }
         } label: {
             HStack(spacing: 6) {
                 Text(choices.first { $0.0 == value }?.1 ?? "—").lineLimit(1)

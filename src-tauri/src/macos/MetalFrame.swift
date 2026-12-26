@@ -20,6 +20,12 @@ struct MetalProfile: Decodable {
         }
     }
 
+    // A missing local conversion must never disable the native Metal renderer.
+    static let builtin = MetalProfile(packName: "Builder Metal", stages: [:],
+                                       shadowMapResolution: 2048, sunPathRotation: -28)
+    var isBuiltin: Bool { stages.isEmpty }
+    static var active: MetalProfile { bundled ?? .builtin }
+
     static let directory = Bundle.main.resourceURL?.appendingPathComponent("Metal-BSL")
     static let bundled: MetalProfile? = {
         guard let url = directory?.appendingPathComponent("manifest.json"),
@@ -28,14 +34,22 @@ struct MetalProfile: Decodable {
     }()
 }
 
-struct MetalLook: Decodable, Equatable, Identifiable, Sendable {
+struct MetalLook: Codable, Equatable, Identifiable, Sendable {
     let id: Int
     let name, version, detail: String
     let tilt: Float
     let colors: [[Float]]?
 
     static let bsl = MetalLook(id: 3, name: "BSL", version: "10.1.8", detail: "地形、投影、泛光与色调映射", tilt: -40, colors: nil)
-    static let available: [MetalLook] = load(from: MetalProfile.directory)
+    static let studio = MetalLook(id: 22, name: "Builder Metal", version: "", detail: "实时光影", tilt: -28, colors: [
+        [1.36, 1.29, 1.14, 0], [1.22, 0.78, 0.50, 0], [1.36, 0.64, 0.32, 0], [0.12, 0.17, 0.28, 0],
+        [0.51, 0.61, 0.74, 0], [0.51, 0.41, 0.42, 0], [0.06, 0.10, 0.19, 0], [1, 0.79, 0.54, 0],
+        [1.6, 0.977, 0.18, 0.267], [1, 0.12, 0, 0]
+    ])
+    static let available: [MetalLook] = {
+        if MetalProfile.active.isBuiltin { return [.studio] }
+        return load(from: MetalProfile.directory) + [.studio]
+    }()
     static func load(from folder: URL?) -> [MetalLook] {
         guard let folder else { return [.bsl] }
         var result = [bsl]
@@ -130,6 +144,11 @@ struct MetalFrame: Equatable {
         ])
     }
 
+    private static let finishControls = [
+        "BLOOM_RADIUS", "VIBRANCE", "VIGNETTE_STRENGTH",
+        "TONEMAP_LOWER_CURVE", "TONEMAP_UPPER_CURVE", "TONEMAP_WHITE_CURVE", "TONEMAP_WHITE_PATH"
+    ]
+
     // Tone mapping and display adjustments reuse the scene and shadow map.
     // Camera, geometry and actual light changes still need the G-buffer.
     func requiresLightingUpdate(from last: MetalFrame?, profile: MetalProfile? = .bundled) -> Bool {
@@ -142,8 +161,12 @@ struct MetalFrame: Equatable {
         last.adjustments.blue = adjustments.blue
         last.adjustments.bloom = adjustments.bloom
         last.adjustments.levels = adjustments.levels
-        if last.adjustments.bsl != adjustments.bsl, let tone = profile?.stages["tone.frag"]?.controls {
-            for key in tone.keys { last.adjustments.bsl[key] = adjustments.bsl[key] }
+        if last.adjustments.bsl != adjustments.bsl {
+            if profile?.isBuiltin ?? true {
+                for key in Self.finishControls { last.adjustments.bsl[key] = adjustments.bsl[key] }
+            } else if let tone = profile?.stages["tone.frag"]?.controls {
+                for key in tone.keys { last.adjustments.bsl[key] = adjustments.bsl[key] }
+            }
         }
         return last != self
     }
