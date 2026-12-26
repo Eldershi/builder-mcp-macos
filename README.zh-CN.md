@@ -2,6 +2,14 @@
 
 # 方块工坊 · Builder MCP for macOS
 
+[**下载 Builder MCP v0.3.3 安装包（DMG）**](https://github.com/Eldershi/builder-mcp-macos/releases/download/v0.3.3/Builder-MCP-0.3.3-universal.dmg) · [发布说明](https://github.com/Eldershi/builder-mcp-macos/releases/tag/v0.3.3) · [SHA-256 校验值](https://github.com/Eldershi/builder-mcp-macos/releases/download/v0.3.3/SHA256SUMS.txt)
+
+**macOS 14 及以上 · Apple Silicon 和 Intel 通用 · 简体中文界面**
+
+打开 DMG，把 **Builder MCP** 拖到 **Applications（应用程序）**，然后推出磁盘映像。打开安装好的应用前，请先退出其他 Builder MCP 副本。
+
+此版本采用临时签名，未经过 Apple 公证。首次启动时 macOS 可能阻止打开，遇到提示请参阅 [Apple 关于安全打开应用的说明](https://support.apple.com/zh-cn/102445)。安装包使用 SceneKit 基础光照。如需自行构建光影版，请参阅[可选的 Metal 预览](#可选的-metal-预览)。
+
 在 Mac 上搭建 Minecraft 建筑，走进内部查看细节，也可以让 MCP 客户端直接编辑同一个场景。比如让它沿着地基砌一面墙，画布会立即显示结果，按 **⌘Z** 就能撤销。
 
 本项目是 [IAFEnvoy 的 Builder MCP v0.3.2](https://github.com/IAFEnvoy/BuilderMCP/releases/tag/v0.3.2) 的独立 macOS 改编版。工作区使用 SwiftUI 和 AppKit，三维画布使用 SceneKit，并提供可选的 Metal 光影预览。编辑器保留了上游的 Rust/Tauri 服务与 JavaScript 场景逻辑。当前 macOS 界面为简体中文。

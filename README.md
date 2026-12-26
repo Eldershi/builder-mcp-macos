@@ -2,6 +2,14 @@
 
 # Builder MCP for macOS
 
+[**Download Builder MCP v0.3.3 for Mac (.dmg)**](https://github.com/Eldershi/builder-mcp-macos/releases/download/v0.3.3/Builder-MCP-0.3.3-universal.dmg) · [Release notes](https://github.com/Eldershi/builder-mcp-macos/releases/tag/v0.3.3) · [SHA-256](https://github.com/Eldershi/builder-mcp-macos/releases/download/v0.3.3/SHA256SUMS.txt)
+
+**macOS 14 or later · Apple Silicon and Intel · Simplified Chinese interface**
+
+Open the DMG, drag **Builder MCP** to **Applications**, then eject the disk image. Quit any other copy of Builder MCP before opening the installed app.
+
+This build uses an ad hoc signature and has no Apple notarization. macOS may block the first launch. Check the [Apple guidance on opening downloaded apps](https://support.apple.com/en-us/102445) if you see a warning. The DMG uses SceneKit lighting. See [Metal preview](#optional-metal-preview) for local shader builds.
+
 Build Minecraft structures on a Mac, inspect them from inside and out, and let an MCP client edit the same scene. A command that places a wall appears on the canvas immediately. Press **⌘Z** to undo it.
 
 This is an independent macOS adaptation of [IAFEnvoy’s Builder MCP v0.3.2](https://github.com/IAFEnvoy/BuilderMCP/releases/tag/v0.3.2). The workspace uses SwiftUI and AppKit, with SceneKit for the canvas and an optional Metal preview. The editor retains the upstream Rust/Tauri service and JavaScript scene logic. The current macOS interface is in Simplified Chinese.
